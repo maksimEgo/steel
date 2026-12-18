@@ -1,0 +1,19 @@
+[package]
+name = "steel-template-derive"
+version = "0.14.0"
+edition = "2024"
+repository = "https://github.com/maksimEgo/steel"
+rust-version = "1.88"
+description = "Optional derive macro for Steel Template"
+
+[lib]
+proc-macro = true
+
+[dependencies]
+steel-template = { version = "0.14", path = ".." }
+proc-macro2 = "1"
+quote = "1"
+syn = "2"
+
+[lints.rust]
+unsafe_code = "forbid"

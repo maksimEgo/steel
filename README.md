@@ -1,0 +1,153 @@
+# Steel Template
+
+Steel compiles HTML templates into Rust at build time. Define a view as a Rust struct,
+then render it to a new string or append to a buffer you already own. Rust checks the
+expressions in your templates. Dynamic text is HTML-escaped by default.
+
+**Rust 1.88+** · **Edition 2024** · **0.14.0**
+
+[Template syntax](#syntax) · [Compiler and runtime](docs/reference.md) ·
+[Async and Axum](async/README.md) · [Demo](demo/src/main.rs)
+
+## Quick start
+
+Create a binary crate with `cargo new hello-steel`. In its `Cargo.toml`, add both entries
+under the existing `[dependencies]` heading. Cargo finds both packages in the same repository.
+
+```toml
+steel-template = { git = "https://github.com/maksimEgo/steel.git" }
+steel-template-derive = { git = "https://github.com/maksimEgo/steel.git" }
+```
+
+Commit your application's `Cargo.lock` to keep both packages on the same resolved revision.
+For a local checkout next to the application, use `path = "../steel"` for the core and
+`path = "../steel/derive"` for the macro in place of the Git entries.
+
+Replace `src/main.rs` with this example and run `cargo run`.
+
+```rust
+use steel_template_derive::Template;
+
+#[derive(Template)]
+#[template(source = "<h1>{{ title }}</h1>{% for item in items %}<p>{{ item }}</p>{% else %}Empty{% endfor %}")]
+struct Page<'a> {
+    title: &'a str,
+    items: &'a [&'a str],
+}
+
+fn main() -> std::fmt::Result {
+    let page = Page {
+        title: "Tools & libraries",
+        items: &["Rust", "<Steel>"],
+    };
+    println!("{}", page.render()?);
+    Ok(())
+}
+```
+
+The result is a single line of HTML.
+
+```html
+<h1>Tools &amp; libraries</h1><p>Rust</p><p>&lt;Steel&gt;</p>
+```
+
+## Move the markup into files
+
+Keep the struct and replace the `source` attribute with `#[template(path = "page.html")]`.
+Add these files under the consuming crate's `templates/` directory.
+
+**`templates/base.html`**
+
+```html
+<main>{% block body %}{% endblock %}</main>
+```
+
+**`templates/page.html`**
+
+```html
+{% extends "base.html" %}
+{% block body %}
+<h1>{{ title }}</h1>
+<ul>
+{% for item in items %}
+  {% include "item.html" %}
+{% else %}
+  <li>Empty</li>
+{% endfor %}
+</ul>
+{% endblock %}
+```
+
+**`templates/item.html`**
+
+```html
+<li>{{ _index }}. {{ item }}</li>
+```
+
+Run `cargo run` again. Each item now has a one-based number. With `items: &[]`,
+the loop renders the empty state. Cargo tracks the page, parent and includes.
+Use `#[template(dir = "views", path = "page.html")]` to change their shared root.
+The derive macro requires no build script.
+
+## Choose a rendering path
+
+| Need | API |
+|---|---|
+| Return one owned HTML string | `page.render()?` |
+| Append HTML to an existing string | `page.render_into(&mut output)?` |
+| Await values in a template | [`AsyncTemplate`](async/README.md#awaiting-values-in-templates) |
+| Prepare independent data concurrently | [`steel_template_async::parallel!`](async/README.md) |
+| Stream ordered fragments to Axum | [`Page` and `Fragment`](async/README.md#ordered-streaming) |
+| Compile with a custom loader or without a proc macro | [Build scripts](docs/reference.md#build-scripts) |
+
+`render_into` appends. Call `output.clear()` between independent documents to retain
+the allocation. If a formatter fails, discard any partial output. For pages with independent
+database queries, await the data concurrently before rendering. An `.await` inside a template
+runs in source order.
+
+## Syntax
+
+- `{{ value }}` formats Display values with HTML escaping.
+- `{{ markup|safe }}` outputs trusted markup verbatim.
+- `{% let name = expression %}`, `{% if condition %}`, `{% else if condition %}`,
+  `{% else %}`, `{% endif %}` use Rust syntax.
+- `{% for item in &items %}{{ _index }} {{ item }}{% endfor %}` exposes a
+  one-based index. An optional `{% else %}` handles an empty iterator.
+  In a derive template, use `in items` for an already borrowed field.
+- `{% match item %}{% when Some(x) %}{{ x }}{% when None %}empty{% endmatch %}`
+  emits a Rust match. The compiler checks pattern types and exhaustiveness.
+- `{% include "row.html" %}` expands an include in a nested scope.
+- A leading `{% extends "base.html" %}` overrides named
+  `{% block name %}...{% endblock %}` sections in one parent.
+- `{# comments #}` disappear. A closing `-#}` trims following whitespace.
+
+## Scope
+
+Only compile trusted application templates. Expressions are Rust source and
+can execute arbitrary code. Escaping covers HTML text and quoted ordinary
+attributes. URLs, scripts, styles and event handlers need context-specific
+handling. Only use safe for already trusted HTML.
+
+Steel supports one inheritance level, no nested blocks, a maximum
+expansion depth of 32 and right trimming for comments. Closing delimiters
+inside Rust string literals are unsupported. Rust reports expression errors
+in the generated file. Names `out`, `_index`, `__index`, `steel_revision`
+and names starting with `__steel_` or `__STEEL_` are reserved.
+
+## Run the workspace
+
+```sh
+git clone https://github.com/maksimEgo/steel.git
+cd steel
+cargo run --locked -p steel-demo
+cargo test --locked --workspace --all-features
+cargo doc --locked --workspace --all-features --no-deps
+cargo bench --locked --bench render
+```
+
+The [demo](demo/build.rs) uses the dependency-free core as both a build dependency and
+a runtime dependency. The [derive crate](derive/README.md) adds compile-time parsing with
+syn, quote and proc-macro2. The async crate is optional.
+
+The render benchmark verifies output equality and measures individual writes against
+scalar escaping and standard formatting. Measure your complete HTTP response separately.

@@ -1,0 +1,23 @@
+[package]
+name = "steel-demo"
+edition = "2024"
+version = "0.1.0"
+publish = false
+
+[dependencies]
+steel-template = { path = ".." }
+
+[build-dependencies]
+steel-template = { path = ".." }
+
+[[bench]]
+name = "fragments"
+harness = false
+
+[[bench]]
+name = "helpers"
+harness = false
+
+[[bench]]
+name = "regions"
+harness = false

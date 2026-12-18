@@ -1,0 +1,220 @@
+use steel_template::{compile, escape};
+
+#[test]
+fn entities_and_unicode() {
+    let mut out = String::from("prefix:");
+    escape(&mut out, "Привет 👋<&>\"'").unwrap();
+    assert_eq!(out, "prefix:Привет 👋&lt;&amp;&gt;&quot;&#039;");
+}
+
+#[test]
+fn invalid_templates_fail_at_build_time() {
+    for s in [
+        "{% if a %}",
+        "{% endif %}",
+        "{% for a in b %}{% endif %}",
+        "{{ x",
+        "{% unknown %}",
+        "{% include \"404\" %}",
+    ] {
+        assert!(
+            compile(s, |_| Err("missing".into()), str::to_owned).is_err(),
+            "{s}"
+        );
+    }
+}
+
+#[test]
+fn recursive_include_is_bounded() {
+    let cycle = "{% include \"a\" %}";
+    assert!(
+        compile(cycle, |_| Ok(cycle.into()), str::to_owned)
+            .unwrap_err()
+            .contains("depth")
+    );
+}
+
+#[test]
+fn malformed_inheritance_and_foreign_tags_fail() {
+    for input in [
+        "{% extends \"base\" %}{% block body %}",
+        "{% extends \"base\" %}{% block body %}1{% endblock %}{% block body %}2{% endblock %}",
+        "{% extends \"base\" %}outside",
+        "{% include bare %}",
+        "{% for x %}{% endfor %}",
+        "{% else %}",
+    ] {
+        assert!(
+            compile(input, |_| Ok(String::new()), str::to_owned).is_err(),
+            "{input}"
+        );
+    }
+}
+
+#[test]
+fn plain_html_is_emitted_as_a_literal() {
+    let html = "<script>if (ready) { alert(\"привет\"); }</script>\n";
+    let generated = compile(html, |_| unreachable!(), str::to_owned).unwrap();
+    assert!(generated.contains(&format!("out.push_str({html:?});")));
+}
+
+#[test]
+fn non_displayable_output_errors_propagate() {
+    struct Fallible;
+    impl std::fmt::Display for Fallible {
+        fn fmt(&self, _: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            Err(std::fmt::Error)
+        }
+    }
+    assert!(escape(&mut String::new(), &Fallible).is_err());
+}
+
+#[test]
+fn merges_literal_spans_without_removing_whitespace() {
+    let source = "A {# ignored #}B{# ignored #} В {{ value }}!";
+    let code = compile(source, |_| unreachable!(), str::to_owned).unwrap();
+    assert!(code.contains("out.push_str(\"A B В \");"));
+    assert_eq!(code.matches("out.push_str").count(), 1);
+    assert!(code.contains("out.push('!');"));
+}
+
+#[test]
+fn build_rejects_invalid_output_paths() {
+    for output in ["", ".", "..", "dir/file.rs", "/tmp/file.rs", "../file.rs"] {
+        assert!(
+            steel_template::build("templates", "page.html", output)
+                .unwrap_err()
+                .contains("filename")
+        );
+    }
+}
+
+#[test]
+fn constants_respect_escaping_before_cache_selection() {
+    let code = steel_template::compile_optimized(
+        "{{ icon() }}{{ icon()|safe }}{{ viewer }}",
+        |_| unreachable!(),
+        str::to_owned,
+        |expr| expr == "icon()",
+        |expr| (expr == "icon()").then(|| "<svg>&".to_owned()),
+    )
+    .unwrap();
+    assert!(code.contains("out.push_str(\"&lt;svg&gt;&amp;<svg>&\");"));
+    assert!(code.contains("Value(&(viewer))"));
+    assert!(!code.contains("icon()"));
+    assert!(!code.contains("__STEEL_CACHE"));
+}
+
+#[test]
+fn malformed_for_else_is_rejected() {
+    for invalid in [
+        "{% for x in rows %}{% else %}{% else %}{% endfor %}",
+        "{% for x in rows %}{% else if x %}{% endfor %}",
+        "{% for x in rows %}{% else %}{% endif %}",
+    ] {
+        assert!(compile(invalid, |_| unreachable!(), str::to_owned).is_err());
+    }
+}
+
+#[test]
+fn split_layout_preserves_whitespace_and_unicode() {
+    let layout = "<head>{% block title %}Я{% endblock %}</head>\n  <body>✔</body>";
+    let (head, body) = steel_template::split_layout(layout, "</head>").unwrap();
+    assert!(head.ends_with("</head>"));
+    assert_eq!(body, "\n  <body>✔</body>");
+    assert_eq!(format!("{head}{body}"), layout);
+}
+
+#[test]
+fn split_layout_rejects_ambiguous_or_nested_cuts() {
+    for layout in [
+        "no head",
+        "</head></head>",
+        "{% if ok %}</head>{% endif %}",
+        "{% for n in nums %}</head>{% endfor %}",
+        "{% block title %}</head>{% endblock %}",
+        "{# </head> #}",
+        "{{ \"</head>\" }}",
+        "{% endif %}</head>",
+    ] {
+        assert!(
+            steel_template::split_layout(layout, "</head>").is_err(),
+            "{layout}"
+        );
+    }
+    assert!(steel_template::split_layout("a", "").is_err());
+}
+
+#[test]
+fn folds_adjacent_constants_without_crossing_control_flow() {
+    let generated = steel_template::compile_optimized(
+        "A{{ lit }}{# ignored #}B{{ lit|safe }}C{% if on %}D{{ lit }}E{% endif %}F{{ x }}G",
+        |_| unreachable!(),
+        str::to_owned,
+        |_| false,
+        |expr| (expr == "lit").then(|| "<>".into()),
+    )
+    .unwrap();
+    assert!(generated.contains("A&lt;&gt;B<>C"));
+    assert!(generated.contains("D&lt;&gt;E"));
+    assert!(generated.contains("if on {"));
+    assert!(generated.contains("Value(&(x))"));
+    assert_eq!(generated.matches("out.push_str").count(), 2);
+}
+
+#[test]
+fn specialize_loops_after_includes_and_adapter() {
+    let build = |source| {
+        compile(
+            source,
+            |_| Ok("{{ loop.index }}".into()),
+            |s| s.replace("loop.index", "_index"),
+        )
+        .unwrap()
+    };
+    let plain = build("{% for item in rows %}{{ item }}{% endfor %}");
+    assert!(!plain.contains("enumerate") && !plain.contains("__steel_empty"));
+    let fallback = build("{% for item in rows %}{{ item }}{% else %}none{% endfor %}");
+    assert!(fallback.contains("__steel_empty") && !fallback.contains("enumerate"));
+    let numbered = build(r#"{% for item in rows %}{% include "row" %}{% endfor %}"#);
+    assert!(numbered.contains("enumerate") && !numbered.contains("__steel_empty"));
+}
+
+#[test]
+fn revision_scope_checks() {
+    for s in [
+        "{% revision %}",
+        "{% endrevision %}",
+        "{% revision user %}{% endrevision %}",
+        "{% revision %}{% if ok %}{% endrevision %}{% endif %}",
+    ] {
+        assert!(compile(s, |_| unreachable!(), str::to_owned).is_err());
+    }
+    assert!(
+        steel_template::split_layout("{% revision %}</head>{% endrevision %}", "</head>").is_err()
+    );
+}
+
+#[test]
+fn match_arms_keep_nested_scopes_and_bindings() {
+    let code=compile("{% match item %}\n {% when Some(Row with { name, .. }) %}{% if show %}{{ name }}{% endif %}{% when None %}empty{% endmatch %}", |_| unreachable!(),str::to_owned).unwrap();
+    assert!(code.contains("match item {"));
+    assert!(code.contains("Some(Row { name, .. }) => {"));
+    assert!(code.contains("None => {"));
+    for template in [
+        "{% when Foo %}",
+        "{% match x %}{% endmatch %}",
+        "{% match x %}{% when _ %}",
+    ] {
+        assert!(compile(template, |_| unreachable!(), str::to_owned).is_err());
+    }
+}
+
+#[test]
+fn trimming_and_last_item_lookahead() {
+    let code=compile("{# heading -#}\n  <ul>{% for x in items %}{{ x }}{% if !loop.last %},{% endif %}{% else %}empty{% endfor %}</ul>", |_| unreachable!(), |expr|expr.replace("loop.last","__steel_last")).unwrap();
+    assert!(code.contains("push_str(\"<ul>\")"));
+    assert!(code.contains("peekable()"));
+    assert!(code.contains("__steel_empty"));
+    assert!(code.contains("if !__steel_last"));
+}

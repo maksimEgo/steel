@@ -1,0 +1,657 @@
+use std::collections::HashMap;
+use std::fmt::Write;
+
+type Result<T> = std::result::Result<T, String>;
+
+#[derive(Clone, Copy)]
+enum Token<'a> {
+    Text(&'a str),
+    Value(&'a str),
+    Tag(&'a str),
+    Scope,
+}
+
+fn lex(mut input: &str) -> Result<Vec<Token<'_>>> {
+    let mut tokens = Vec::new();
+    while let Some(i) = input.match_indices('{').find_map(|(i, _)| {
+        matches!(input.as_bytes().get(i + 1), Some(b'{' | b'%' | b'#')).then_some(i)
+    }) {
+        if i > 0 {
+            tokens.push(Token::Text(&input[..i]));
+        }
+        let mark = &input[i..i + 2];
+        let end = match mark {
+            "{{" => "}}",
+            "{%" => "%}",
+            _ => "#}",
+        };
+        let (body, tail) = input[i + 2..]
+            .split_once(end)
+            .ok_or_else(|| format!("missing {end}"))?;
+        match mark {
+            "{{" => tokens.push(Token::Value(body.trim())),
+            "{%" => tokens.push(Token::Tag(body.trim())),
+            _ => {}
+        }
+        input = if mark == "{#" && body.ends_with('-') {
+            tail.trim_start()
+        } else {
+            tail
+        };
+    }
+    if !input.is_empty() {
+        tokens.push(Token::Text(input));
+    }
+    Ok(tokens)
+}
+
+// Mark dead ranges before resolving includes or assigning fragment slots.
+// Keep a lexical scope for local bindings in the selected arm.
+fn specialize(tokens: &mut Vec<Token<'_>>, rules: &crate::Helpers) -> Result<()> {
+    struct Frame {
+        end: &'static str,
+        start: usize,
+        branch: Option<usize>,
+        known: Option<bool>,
+    }
+    let mut stack = Vec::<Frame>::new();
+    let mut skip = vec![0; tokens.len()];
+    for i in 0..tokens.len() {
+        let Token::Tag(tag) = tokens[i] else { continue };
+        let (op, arg) = tag.split_once(' ').unwrap_or((tag, ""));
+        match op {
+            "if" | "for" | "block" | "revision" | "match" => {
+                let end = match op {
+                    "if" => "endif",
+                    "for" => "endfor",
+                    "block" => "endblock",
+                    "match" => "endmatch",
+                    _ => "endrevision",
+                };
+                let known = rules.known.get(arg.trim()).copied().filter(|v| {
+                    // A true let-chain can introduce bindings anywhere in
+                    // the predicate. Conservatively keep such chains intact.
+                    op == "if"
+                        && (!*v
+                            || !arg
+                                .split(|c: char| !c.is_alphanumeric() && c != '_')
+                                .any(|word| word == "let"))
+                });
+                stack.push(Frame {
+                    end,
+                    start: i,
+                    branch: None,
+                    known,
+                });
+            }
+            "else" => {
+                let f = stack.last_mut().ok_or("unexpected else")?;
+                if f.branch.is_some() || !matches!(f.end, "endif" | "endfor") {
+                    return Err(format!("unexpected {tag}"));
+                }
+                if arg.is_empty() {
+                    f.branch = Some(i);
+                } else if f.end == "endif" && arg.starts_with("if ") {
+                    f.known = None;
+                } else {
+                    return Err(format!("unexpected {tag}"));
+                }
+            }
+            "endif" | "endfor" | "endblock" | "endrevision" | "endmatch" => {
+                let f = stack
+                    .pop()
+                    .filter(|f| f.end == tag)
+                    .ok_or_else(|| format!("unexpected {tag}"))?;
+                if let Some(keep_first) = f.known {
+                    tokens[f.start] = Token::Scope;
+                    match (keep_first, f.branch) {
+                        (true, Some(mid)) => skip[mid] = i,
+                        (false, Some(mid)) => skip[f.start + 1] = mid + 1,
+                        (false, None) => skip[f.start] = i + 1,
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Some(f) = stack.pop() {
+        return Err(format!("missing {}", f.end));
+    }
+    let mut resume = 0;
+    let mut index = 0;
+    tokens.retain(|_| {
+        let current = index;
+        index += 1;
+        if current < resume {
+            return false;
+        }
+        resume = skip[current];
+        resume == 0
+    });
+    Ok(())
+}
+
+// A candidate survives only when every expression in both branches is
+// revision-pure. A rejected parent may still contain eligible children.
+fn regions<'a>(source: &'a str, rules: Option<&crate::Helpers>) -> Result<Vec<Token<'a>>> {
+    let mut tokens = lex(source)?;
+    if let Some(rules) = rules.filter(|r| !r.known.is_empty()) {
+        specialize(&mut tokens, rules)?;
+    }
+    let Some(rules) = rules.filter(|r| r.has_conditions()) else {
+        return Ok(tokens);
+    };
+    let mut ends = vec![0; tokens.len()];
+    let mut stack = Vec::<(usize, bool)>::new();
+    let mut explicit = 0usize;
+    for (i, token) in tokens.iter().enumerate() {
+        let pure = match token {
+            Token::Text(_) => true,
+            Token::Value(v) => rules.stable_value(v.strip_suffix("|safe").unwrap_or(v).trim()),
+            Token::Tag("revision") => {
+                explicit += 1;
+                false
+            }
+            Token::Tag("endrevision") => {
+                explicit = explicit.saturating_sub(1);
+                false
+            }
+            Token::Scope => {
+                stack.push((i, false));
+                continue;
+            }
+            Token::Tag("else") => true,
+            Token::Tag("endif") => {
+                if let Some((start, ok)) = stack.pop() {
+                    if ok {
+                        ends[start] = i + 1;
+                    }
+                    ok
+                } else {
+                    false
+                }
+            }
+            Token::Tag(t) if t.starts_with("if ") => {
+                stack.push((i, explicit == 0 && rules.stable_condition(&t[3..])));
+                continue;
+            }
+            Token::Tag(t) => t
+                .strip_prefix("else if ")
+                .is_some_and(|s| rules.stable_condition(s)),
+        };
+        if !pure && let Some((_, ok)) = stack.last_mut() {
+            *ok = false;
+        }
+    }
+    let mut out = Vec::with_capacity(tokens.len());
+    let mut i = 0;
+    while i < tokens.len() {
+        if ends[i] == 0 {
+            out.push(tokens[i]);
+            i += 1;
+            continue;
+        }
+        let start = i;
+        i = ends[i];
+        // Combine neighboring invariant branches separated by literal HTML.
+        let mut next = i;
+        while next < tokens.len() {
+            if ends[next] > 0 {
+                i = ends[next];
+                next = i;
+            } else if matches!(tokens[next], Token::Text(_)) {
+                next += 1;
+            } else {
+                break;
+            }
+        }
+        out.push(Token::Tag("revision"));
+        out.extend_from_slice(&tokens[start..i]);
+        out.push(Token::Tag("endrevision"));
+    }
+    Ok(out)
+}
+
+fn filename(s: &str) -> Result<&str> {
+    s.strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .ok_or_else(|| format!("expected quoted filename: {s}"))
+}
+
+/// Return a Rust expression of type fmt::Result. The caller provides
+/// `out: &mut String`, the template scope and a loader for trusted files.
+/// The adapter can translate application-specific expression conventions.
+pub fn compile(
+    source: &str,
+    load: impl Fn(&str) -> Result<String>,
+    adapt: impl Fn(&str) -> String,
+) -> Result<String> {
+    compile_cached(source, load, adapt, |_| false)
+}
+
+/// Select pure expressions by their original source before adaptation.
+/// Only select expressions determined entirely by an immutable snapshot.
+/// Generated code with selected values expects `steel_revision: &Arc<T>`.
+/// Each distinct Arc allocation invalidates the cached HTML.
+pub fn compile_cached(
+    source: &str,
+    load: impl Fn(&str) -> Result<String>,
+    adapt: impl Fn(&str) -> String,
+    select: impl Fn(&str) -> bool,
+) -> Result<String> {
+    compile_optimized(source, load, adapt, select, |_| None)
+}
+
+/// Fold explicitly selected constants into Rust literals at build time.
+/// The callback returns plain text, escaped once unless the expression uses |safe.
+/// Never evaluate expressions depending on runtime data here.
+pub fn compile_optimized(
+    source: &str,
+    load: impl Fn(&str) -> Result<String>,
+    adapt: impl Fn(&str) -> String,
+    select: impl Fn(&str) -> bool,
+    constant: impl Fn(&str) -> Option<String>,
+) -> Result<String> {
+    compile_rules(
+        source,
+        (load, None),
+        adapt,
+        |expr| select(expr).then_some(false),
+        constant,
+        |_| None,
+        |_| None,
+    )
+}
+
+pub(crate) fn compile_rules(
+    source: &str,
+    load: (impl Fn(&str) -> Result<String>, Option<&crate::Helpers>),
+    adapt: impl Fn(&str) -> String,
+    select: impl Fn(&str) -> Option<bool>,
+    constant: impl Fn(&str) -> Option<String>,
+    writer: impl Fn(&str) -> Option<String>,
+    list: impl Fn(&str) -> Option<String>,
+) -> Result<String> {
+    let adapt_tag = |kind: &str, arg: &str| {
+        if kind == "for"
+            && let Some(value) = list(arg)
+        {
+            return value;
+        }
+        if kind == "let"
+            && let Some((name, expr)) = arg.split_once('=')
+            && name
+                .trim()
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            && let Some(value) = list(expr.trim())
+        {
+            return format!("{name}= {value}");
+        }
+        adapt(arg)
+    };
+    let mut slots = HashMap::new();
+    let mut group = String::new();
+    // A boundary flushes all pending output before branches, includes,
+    // unregistered values and the end of each lexical scope.
+    let mut emit_value = |code: &mut String, pending: &mut String, emission: Emission| {
+        let value = match emission {
+            Emission::Value(expr, raw) => Some((expr, raw)),
+            _ => None,
+        };
+        if let Some((expr, raw)) = value
+            && let Some(text) = constant(expr)
+        {
+            if raw {
+                pending.push_str(&text);
+            } else {
+                crate::escape_str(pending, &text);
+            }
+            return;
+        }
+        let dynamic = value.map(|(expr, raw)| {
+            let rust = writer(expr).unwrap_or_else(|| adapt(expr));
+            (
+                expr,
+                raw,
+                format!("::steel_template::Value(&({rust}))"),
+                select(expr),
+            )
+        });
+        if let Some((_, raw, rust, Some(true))) = &dynamic {
+            push_literal(&mut group, pending);
+            pending.clear();
+            writeln!(group, "{rust}.render::<{raw}>(out)?;").unwrap();
+            return;
+        }
+        if group.is_empty() {
+            push_literal(code, pending);
+        } else {
+            push_literal(&mut group, pending);
+            let next = slots.len();
+            let index = slots.entry((group.clone(), None)).or_insert(next);
+            writeln!(
+                code,
+                "__steel_slots.append({index}, out, |out| {{ {group} Ok(()) }})?;"
+            )
+            .unwrap();
+            group.clear();
+        }
+        pending.clear();
+        if matches!(emission, Emission::Revision) {
+            let index = slots.len();
+            // The NUL prefix cannot occur in generated fragment code.
+            slots.insert((format!("\0{index}"), None), index);
+            writeln!(code, "__steel_slots.append({index}, out, |out| {{").unwrap();
+        }
+        if let Some((expr, raw, rust, cache)) = dynamic {
+            if cache.is_some() {
+                let next = slots.len();
+                let index = slots.entry((expr.to_owned(), Some(raw))).or_insert(next);
+                writeln!(code, "__steel_slots.append({index}, out, |__steel_buf| {rust}.render::<{raw}>(__steel_buf))?;").unwrap();
+            } else {
+                writeln!(code, "{rust}.render::<{raw}>(out)?;").unwrap();
+            }
+        }
+    };
+    let tokens = regions(source, load.1)?;
+    let mut code = String::new();
+    if let Some(Token::Tag(tag)) = tokens.first()
+        && let Some(parent) = tag.strip_prefix("extends ")
+    {
+        let base = (load.0)(filename(parent)?)?;
+        let mut blocks = HashMap::new();
+        let mut pos = 1;
+        while pos < tokens.len() {
+            match tokens[pos] {
+                Token::Text(t) if t.trim().is_empty() => pos += 1,
+                Token::Tag(t) if t.starts_with("block ") => {
+                    let name = &t[6..];
+                    let end = block_end(&tokens, pos)?;
+                    if blocks.insert(name, &tokens[pos + 1..end]).is_some() {
+                        return Err(format!("duplicate block {name}"));
+                    }
+                    pos = end + 1;
+                }
+                _ => return Err("expected a block after extends".into()),
+            }
+        }
+        emit(
+            &regions(&base, load.1)?,
+            &blocks,
+            &load,
+            &adapt_tag,
+            &mut emit_value,
+            &mut code,
+            0,
+        )?;
+    } else {
+        emit(
+            &tokens,
+            &HashMap::new(),
+            &load,
+            &adapt_tag,
+            &mut emit_value,
+            &mut code,
+            0,
+        )?;
+    }
+    if !slots.is_empty() {
+        let prefix = format!(
+            "static __STEEL_CACHE: ::steel_template::SnapshotCache = ::steel_template::SnapshotCache::new();\n\
+             let __steel_slots = __STEEL_CACHE.snapshot(steel_revision, {0});\nlet __steel_slots = __steel_slots.fixed::<{0}>();\n",
+            slots.len()
+        );
+        code.insert_str(0, &prefix);
+    }
+    code.insert_str(
+        0,
+        "{ #[allow(unused_imports)] use ::steel_template::Render as _;\n",
+    );
+    code.push_str("Ok::<(),std::fmt::Error>(()) }");
+    Ok(code)
+}
+
+fn block_end(tokens: &[Token], pos: usize) -> Result<usize> {
+    tokens
+        .iter()
+        .enumerate()
+        .skip(pos + 1)
+        .find_map(|(i, t)| matches!(t, Token::Tag("endblock")).then_some(i))
+        .ok_or_else(|| "missing endblock".into())
+}
+
+fn push_literal(code: &mut String, text: &str) {
+    let mut chars = text.chars();
+    if let (Some(ch), None) = (chars.next(), chars.next()) {
+        writeln!(code, "out.push({ch:?});").unwrap();
+    } else if !text.is_empty() {
+        writeln!(code, "out.push_str({text:?});").unwrap();
+    }
+}
+
+enum Emission<'a> {
+    Value(&'a str, bool),
+    Boundary,
+    Revision,
+}
+
+fn emit(
+    tokens: &[Token],
+    blocks: &HashMap<&str, &[Token]>,
+    load: &(impl Fn(&str) -> Result<String>, Option<&crate::Helpers>),
+    adapt: &impl Fn(&str, &str) -> String,
+    emit_value: &mut impl FnMut(&mut String, &mut String, Emission),
+    code: &mut String,
+    depth: usize,
+) -> Result<()> {
+    if depth > 32 {
+        return Err("include depth exceeds 32".into());
+    }
+    let mut stack = Vec::new();
+    let mut loops = Vec::new();
+    let mut pending = String::new();
+    let mut i = 0;
+    while i < tokens.len() {
+        match tokens[i] {
+            Token::Scope => {
+                emit_value(code, &mut pending, Emission::Boundary);
+                stack.push("endif");
+                code.push_str("if true {\n");
+            }
+            Token::Text(t) => pending.push_str(t),
+            Token::Value(v) => {
+                let (expr, raw) = match v.strip_suffix("|safe") {
+                    Some(expr) => (expr.trim(), true),
+                    None => (v, false),
+                };
+                emit_value(code, &mut pending, Emission::Value(expr, raw));
+            }
+            Token::Tag(t) => {
+                emit_value(code, &mut pending, Emission::Boundary);
+                let (op, arg) = t.split_once(' ').unwrap_or((t, ""));
+                match op {
+                    "block" => {
+                        let end = block_end(tokens, i)?;
+                        let body = blocks.get(arg).copied().unwrap_or(&tokens[i + 1..end]);
+                        emit(
+                            body,
+                            &HashMap::new(),
+                            load,
+                            adapt,
+                            emit_value,
+                            code,
+                            depth + 1,
+                        )?;
+                        i = end;
+                    }
+                    "include" => {
+                        let src = (load.0)(filename(arg)?)?;
+                        code.push_str("{\n");
+                        emit(
+                            &regions(&src, load.1)?,
+                            &HashMap::new(),
+                            load,
+                            adapt,
+                            emit_value,
+                            code,
+                            depth + 1,
+                        )?;
+                        code.push_str("}\n");
+                    }
+                    "revision" if arg.is_empty() => {
+                        stack.push("endrevision");
+                        emit_value(code, &mut pending, Emission::Revision);
+                    }
+                    "endrevision" if arg.is_empty() && stack.last() == Some(&"endrevision") => {
+                        stack.pop();
+                        code.push_str("Ok(()) })?;\n");
+                    }
+                    "match" => {
+                        writeln!(code, "match {} {{", adapt(op, arg)).unwrap();
+                        stack.push("when");
+                        while matches!(tokens.get(i+1), Some(Token::Text(t)) if t.trim().is_empty())
+                        {
+                            i += 1;
+                        }
+                    }
+                    "when" if matches!(stack.last(), Some(&"when" | &"endmatch")) => {
+                        if stack.last() == Some(&"endmatch") {
+                            code.push_str("},\n");
+                        }
+                        *stack.last_mut().unwrap() = "endmatch";
+                        writeln!(code, "{} => {{", arg.replace(" with {", " {")).unwrap();
+                    }
+                    "endmatch" if stack.last() == Some(&"endmatch") => {
+                        stack.pop();
+                        code.push_str("} }\n");
+                    }
+                    "if" => {
+                        stack.push("endif");
+                        writeln!(code, "if {} {{", adapt(op, arg)).unwrap();
+                    }
+                    "else" if arg.is_empty() && stack.last() == Some(&"endfor") => {
+                        *stack.last_mut().unwrap() = "endfor_else";
+                        code.push_str("} if __steel_empty {\n");
+                    }
+                    "else"
+                        if stack.last() == Some(&"endif")
+                            && (arg.is_empty() || arg.starts_with("if ")) =>
+                    {
+                        writeln!(code, "}} else {} {{", adapt(op, arg)).unwrap();
+                    }
+                    "let" => writeln!(code, "let {};", adapt(op, arg)).unwrap(),
+                    "for" => {
+                        let (pat, expr) =
+                            arg.split_once(" in ").ok_or("expected for PAT in EXPR")?;
+                        stack.push("endfor");
+                        loops.push((code.len(), pat, adapt(op, expr)));
+                    }
+                    "endfor" if matches!(stack.last(), Some(&"endfor" | &"endfor_else")) => {
+                        let has_else = stack.pop() == Some("endfor_else");
+                        let (start, pat, expr) = loops.pop().unwrap();
+                        // Inspect expanded Rust, including adapted expressions and includes.
+                        // False positives only keep the original enumerated loop.
+                        let indexed = code[start..].contains("_index");
+                        let mut header = String::from("{ ");
+                        if has_else {
+                            header.push_str("let mut __steel_empty = true; ");
+                        }
+                        if code[start..].contains("__steel_last") {
+                            write!(header, "let mut __steel_iter = ::std::iter::IntoIterator::into_iter({expr}).enumerate().peekable(); while let Some((__index,{pat})) = __steel_iter.next() {{ let _index = __index + 1; let __steel_last = __steel_iter.peek().is_none(); ").unwrap();
+                        } else if indexed {
+                            write!(header,"for (__index,{pat}) in ::std::iter::IntoIterator::into_iter({expr}).enumerate() {{ let _index = __index + 1; ").unwrap();
+                        } else {
+                            write!(
+                                header,
+                                "for {pat} in ::std::iter::IntoIterator::into_iter({expr}) {{ "
+                            )
+                            .unwrap();
+                        }
+                        if has_else {
+                            header.push_str("__steel_empty = false; ");
+                        }
+                        header.push('\n');
+                        code.insert_str(start, &header);
+                        code.push_str("} }\n");
+                    }
+                    "endif" if stack.last() == Some(&"endif") => {
+                        stack.pop();
+                        code.push_str("}\n");
+                    }
+                    _ => return Err(format!("unsupported or mismatched tag: {t}")),
+                }
+            }
+        }
+        i += 1;
+    }
+    emit_value(code, &mut pending, Emission::Boundary);
+    if let Some(end) = stack.pop() {
+        return Err(format!("missing {end}"));
+    }
+    Ok(())
+}
+
+/// Compile a trusted file from a template directory into Cargo's OUT_DIR.
+/// All include paths are relative to the same root. Cargo reruns the build
+/// script when any file in that directory changes.
+///
+/// ```no_run
+/// // build.rs
+/// fn main() -> Result<(), String> {
+///     steel_template::build("templates", "page.html", "page.rs")
+/// }
+/// ```
+pub fn build(root: impl AsRef<std::path::Path>, entry: &str, output: &str) -> Result<()> {
+    use std::{env, fs, path::Path};
+    let root = root.as_ref();
+    if Path::new(output)
+        .file_name()
+        .is_none_or(|name| name != output)
+    {
+        return Err(format!("expected an output filename, got {output:?}"));
+    }
+    let out = env::var_os("OUT_DIR").ok_or("build requires Cargo's OUT_DIR")?;
+    println!("cargo:rerun-if-changed={}", root.display());
+    let load = |name: &str| {
+        let path = root.join(name);
+        fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))
+    };
+    let code = compile(&load(entry)?, load, str::to_owned).map_err(|e| format!("{entry}: {e}"))?;
+    let path = Path::new(&out).join(output);
+    fs::write(&path, code).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Split a trusted layout immediately after a unique literal boundary.
+/// Compile each half as a separate parent with the same child overrides.
+/// Keep local bindings within one half. Rust checks their scopes at build time.
+pub fn split_layout<'a>(layout: &'a str, boundary: &str) -> Result<(&'a str, &'a str)> {
+    if boundary.is_empty() {
+        return Err("empty layout boundary".into());
+    }
+    let (before, after) = layout
+        .split_once(boundary)
+        .ok_or("missing layout boundary")?;
+    if after.contains(boundary) {
+        return Err("ambiguous layout boundary".into());
+    }
+    let prefix = &layout[..before.len() + boundary.len()];
+    let mut depth = 0usize;
+    let tokens = lex(prefix)?;
+    for token in &tokens {
+        if let Token::Tag(tag) = token {
+            match tag.split_whitespace().next() {
+                Some("if" | "for" | "block" | "revision") => depth += 1,
+                Some("endif" | "endfor" | "endblock" | "endrevision") => {
+                    depth = depth.checked_sub(1).ok_or("unbalanced layout")?
+                }
+                _ => {}
+            }
+        }
+    }
+    if depth != 0 || !matches!(tokens.last(),Some(Token::Text(t)) if t.ends_with(boundary)) {
+        return Err("layout boundary must be literal and at top level".into());
+    }
+    Ok((prefix, after))
+}

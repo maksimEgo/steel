@@ -1,0 +1,17 @@
+[package]
+name = "steel-template"
+version = "0.14.0"
+edition = "2024"
+repository = "https://github.com/maksimEgo/steel"
+rust-version = "1.88"
+description = "Build-time HTML compiler for trusted Rust templates"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[workspace]
+members = ["demo", "derive", "async"]
+
+[[bench]]
+name = "render"
+harness = false

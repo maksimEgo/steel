@@ -1,0 +1,2 @@
+{% extends "base.html" %}
+{% block body %}{# Trusted markup #}{{ heading|safe }}{% if items.is_empty() %}Empty{% else %}{% for item in items %}{% include "item.html" %}{% endfor %}{% endif %}{% endblock %}

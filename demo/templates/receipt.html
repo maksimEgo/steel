@@ -1,0 +1,1 @@
+{{ icon("bag")|safe }}{{ label("shop") }}{% for item in nav("top") %}<b>{{ item }}</b>{% endfor %}{{ amount(order.sum) }} {{ customer }}

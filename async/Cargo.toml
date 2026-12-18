@@ -1,0 +1,32 @@
+[package]
+name = "steel-template-async"
+version = "0.14.0"
+edition = "2024"
+repository = "https://github.com/maksimEgo/steel"
+rust-version = "1.88"
+description = "Concurrent preparation and ordered HTML delivery for Steel Template"
+
+[features]
+default = []
+axum = ["dep:axum"]
+
+[dependencies]
+steel-template = { path = "..", version = "0.14" }
+tokio = { version = "1", features = ["macros", "time", "sync", "rt"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+axum = { version = "0.8", default-features = false, optional = true }
+
+[dev-dependencies]
+flate2 = "1"
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6", features = ["compression-gzip"] }
+steel-template-derive = { path = "../derive" }
+tokio = { version = "1", features = ["test-util", "rt-multi-thread", "net"] }
+axum = { version = "0.8", default-features = false, features = ["http1","tokio"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[[example]]
+name = "stream"
+required-features = ["axum"]

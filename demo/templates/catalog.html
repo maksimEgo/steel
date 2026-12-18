@@ -1,0 +1,2 @@
+{% extends "base.html" %}
+{% block body %}{{ icon("bag")|safe }}{{ label("shop") }}{% let links = nav("top") %}{% for title in links %}<b>{{ title }}</b>{% endfor %}{% include "price.html" %}{% endblock %}
