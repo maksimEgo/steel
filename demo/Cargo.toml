@@ -1,6 +1,7 @@
 [package]
 name = "steel-demo"
 edition = "2024"
+license = "MIT"
 version = "0.1.0"
 publish = false
 

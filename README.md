@@ -1,10 +1,13 @@
 # Steel Template
 
+[![CI](https://github.com/maksimEgo/steel/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/maksimEgo/steel/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 Steel compiles HTML templates into Rust at build time. Define a view as a Rust struct,
 then render it to a new string or append to a buffer you already own. Rust checks the
 expressions in your templates. Dynamic text is HTML-escaped by default.
 
-**Rust 1.88+** · **Edition 2024** · **0.14.0**
+**Rust 1.88+** · **Edition 2024** · [**0.14.0**](CHANGELOG.md)
 
 [Template syntax](#syntax) · [Compiler and runtime](docs/reference.md) ·
 [Async and Axum](async/README.md) · [Demo](demo/src/main.rs)
@@ -15,13 +18,13 @@ Create a binary crate with `cargo new hello-steel`. In its `Cargo.toml`, add bot
 under the existing `[dependencies]` heading. Cargo finds both packages in the same repository.
 
 ```toml
-steel-template = { git = "https://github.com/maksimEgo/steel.git" }
-steel-template-derive = { git = "https://github.com/maksimEgo/steel.git" }
+steel-template = { git = "https://github.com/maksimEgo/steel.git", tag = "v0.14.0" }
+steel-template-derive = { git = "https://github.com/maksimEgo/steel.git", tag = "v0.14.0" }
 ```
 
 Commit your application's `Cargo.lock` to keep both packages on the same resolved revision.
 For a local checkout next to the application, use `path = "../steel"` for the core and
-`path = "../steel/derive"` for the macro in place of the Git entries.
+`path = "../steel/derive"` for the macro in place of both the `git` and `tag` keys.
 
 Replace `src/main.rs` with this example and run `cargo run`.
 

@@ -1,0 +1,23 @@
+name: Feature request
+description: Suggest an improvement to the compiler, renderer or integrations.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to build?
+      description: Describe the use case and any current workaround.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: A small template and its expected output or a Rust API example would help.
+    validations:
+      required: true
+  - type: textarea
+    id: tradeoffs
+    attributes:
+      label: Alternatives and trade-offs
+      description: Consider compatibility, escaping, build times and runtime cost where relevant.

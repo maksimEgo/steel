@@ -1,0 +1,25 @@
+name: Bug report
+description: Report a build failure, incorrect HTML or unexpected runtime behavior.
+labels: [bug]
+body:
+  - type: input
+    id: environment
+    attributes:
+      label: Steel version, Rust version and target
+      placeholder: "Steel 0.14.0, rustc 1.88.0, x86_64-unknown-linux-gnu"
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal reproduction
+      description: Include the relevant Cargo features, Rust code, template and command. Remove private data.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected and actual results
+      description: Include the exact output or compiler diagnostic. Keep whitespace intact for HTML differences.
+    validations:
+      required: true

@@ -2,6 +2,7 @@
 name = "steel-template"
 version = "0.14.0"
 edition = "2024"
+license = "MIT"
 repository = "https://github.com/maksimEgo/steel"
 rust-version = "1.88"
 description = "Build-time HTML compiler for trusted Rust templates"
