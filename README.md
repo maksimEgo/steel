@@ -7,7 +7,7 @@ Steel compiles HTML templates into Rust at build time. Define a view as a Rust s
 then render it to a new string or append to a buffer you already own. Rust checks the
 expressions in your templates. Dynamic text is HTML-escaped by default.
 
-**Rust 1.88+** · **Edition 2024** · [**0.14.0**](CHANGELOG.md)
+**Rust 1.88+** · **Edition 2024** · [**0.14.1**](CHANGELOG.md)
 
 [Template syntax](#syntax) · [Compiler and runtime](docs/reference.md) ·
 [Async and Axum](async/README.md) · [Demo](demo/src/main.rs)
@@ -18,8 +18,8 @@ Create a binary crate with `cargo new hello-steel`. In its `Cargo.toml`, add bot
 under the existing `[dependencies]` heading. Cargo finds both packages in the same repository.
 
 ```toml
-steel-template = { git = "https://github.com/maksimEgo/steel.git", tag = "v0.14.0" }
-steel-template-derive = { git = "https://github.com/maksimEgo/steel.git", tag = "v0.14.0" }
+steel-template = { git = "https://github.com/maksimEgo/steel.git", tag = "v0.14.1" }
+steel-template-derive = { git = "https://github.com/maksimEgo/steel.git", tag = "v0.14.1" }
 ```
 
 Commit your application's `Cargo.lock` to keep both packages on the same resolved revision.
@@ -121,8 +121,23 @@ runs in source order.
   emits a Rust match. The compiler checks pattern types and exhaustiveness.
 - `{% include "row.html" %}` expands an include in a nested scope.
 - A leading `{% extends "base.html" %}` overrides named
-  `{% block name %}...{% endblock %}` sections in one parent.
+  `{% block name %}...{% endblock %}` sections in one parent. Leading
+  whitespace before `extends` is ignored. Each override must name a block
+  declared in that parent. An optional closing name (`{% endblock name %}`)
+  must match the opening name. Spaces, tabs and newlines can separate a
+  tag keyword from its argument.
 - `{# comments #}` disappear. A closing `-#}` trims following whitespace.
+- `{% raw %}...{% endraw %}` copies text literally up to the first
+  `endraw` tag. Wrap minified CSS or scripts containing template delimiters
+  in a raw block. Otherwise `{#` starts a comment even inside a style tag
+  and consumes everything through the next `#}`.
+- An explicit `{% revision %}...{% endrevision %}` caches one result per
+  revision. The compiler rejects it inside a loop body, including through
+  includes and block overrides. Only cache data determined by the revision.
+
+```html
+<style>{% raw %}@media print{#nav{display:none}}{% endraw %}</style>
+```
 
 ## Scope
 

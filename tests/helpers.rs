@@ -272,3 +272,13 @@ fn true_let_chains_still_bind_names() {
         .unwrap();
     assert!(code.contains(condition));
 }
+
+#[test]
+fn multiline_conditions_and_named_blocks_survive_specialization() {
+    let code = steel_template::Helpers::default().specialize("on", true)
+        .compile("{% extends \"base\" %}{% block body %}{% if\non %}shown{% endif %}{% endblock body %}{% block hidden %}hidden_content{% endblock %}",
+        |_| Ok("{% block body %}{% endblock body %}{% if on %}{% else %}{% block hidden %}{% endblock %}{% endif %}".into()),
+        str::to_owned).unwrap();
+    assert!(code.contains("shown"));
+    assert!(!code.contains("hidden_content"));
+}

@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.14.1] - 2026-12-22
+
+- Reject unknown block overrides and mismatched closing names. When compiling a
+  split layout, pass each section only the overrides for blocks it declares.
+- Reject explicit `{% revision %}` inside loop bodies, including through includes
+  and overrides. This prevents replaying the first iteration's cached output.
+- Preserve minified CSS and other literal template delimiters inside
+  `{% raw %}...{% endraw %}`.
+- Accept whitespace before `extends`, multiline tag arguments and matching
+  `{% endblock name %}` tags. Report template line numbers in parser errors.
+
 ## [0.14.0] - 2026-12-18
 
 First GitHub release of Steel Template. Requires Rust 1.88 or later.
@@ -26,4 +37,5 @@ Install the core and derive crates from the same Git tag. See the
 [quick start](https://github.com/maksimEgo/steel/blob/v0.14.0/README.md#quick-start)
 and [async examples](https://github.com/maksimEgo/steel/blob/v0.14.0/async/README.md).
 
+[0.14.1]: https://github.com/maksimEgo/steel/releases/tag/v0.14.1
 [0.14.0]: https://github.com/maksimEgo/steel/releases/tag/v0.14.0

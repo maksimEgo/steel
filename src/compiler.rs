@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
 type Result<T> = std::result::Result<T, String>;
@@ -9,45 +9,90 @@ enum Token<'a> {
     Value(&'a str),
     Tag(&'a str),
     Scope,
+    InferredRevision,
 }
 
-fn lex(mut input: &str) -> Result<Vec<Token<'_>>> {
+#[derive(Clone, Copy)]
+struct Located<'a> {
+    kind: Token<'a>,
+    line: usize,
+}
+
+fn parts(tag: &str) -> (&str, &str) {
+    let (op, arg) = tag.split_once(char::is_whitespace).unwrap_or((tag, ""));
+    (op, arg.trim_start())
+}
+
+fn lex(mut input: &str) -> Result<Vec<Located<'_>>> {
     let mut tokens = Vec::new();
+    let mut line = 1;
     while let Some(i) = input.match_indices('{').find_map(|(i, _)| {
         matches!(input.as_bytes().get(i + 1), Some(b'{' | b'%' | b'#')).then_some(i)
     }) {
         if i > 0 {
-            tokens.push(Token::Text(&input[..i]));
+            tokens.push(Located {
+                kind: Token::Text(&input[..i]),
+                line,
+            });
+            line += input[..i].matches('\n').count();
         }
-        let mark = &input[i..i + 2];
+        input = &input[i..];
+        let mark = &input[..2];
         let end = match mark {
             "{{" => "}}",
             "{%" => "%}",
             _ => "#}",
         };
-        let (body, tail) = input[i + 2..]
+        let (body, mut tail) = input[2..]
             .split_once(end)
-            .ok_or_else(|| format!("missing {end}"))?;
-        match mark {
-            "{{" => tokens.push(Token::Value(body.trim())),
-            "{%" => tokens.push(Token::Tag(body.trim())),
-            _ => {}
-        }
-        input = if mark == "{#" && body.ends_with('-') {
-            tail.trim_start()
-        } else {
-            tail
+            .ok_or_else(|| format!("line {line}: missing {end}"))?;
+        let kind = match mark {
+            "{{" => Some(Token::Value(body.trim())),
+            "{%" if body.trim() == "raw" => {
+                let raw = tail;
+                let (start, rest) = raw
+                    .match_indices("{%")
+                    .find_map(|(pos, _)| {
+                        let rest = raw[pos + 2..]
+                            .trim_start()
+                            .strip_prefix("endraw")?
+                            .trim_start()
+                            .strip_prefix("%}")?;
+                        Some((pos, rest))
+                    })
+                    .ok_or_else(|| format!("line {line}: missing endraw"))?;
+                tail = rest;
+                Some(Token::Text(&raw[..start]))
+            }
+            "{%" => Some(Token::Tag(body.trim())),
+            _ => {
+                if body.ends_with('-') {
+                    tail = tail.trim_start();
+                }
+                None
+            }
         };
+        if let Some(kind) = kind {
+            tokens.push(Located { kind, line });
+        }
+        line += input[..input.len() - tail.len()].matches('\n').count();
+        input = tail;
     }
     if !input.is_empty() {
-        tokens.push(Token::Text(input));
+        tokens.push(Located {
+            kind: Token::Text(input),
+            line,
+        });
     }
     Ok(tokens)
 }
 
 // Mark dead ranges before resolving includes or assigning fragment slots.
 // Keep a lexical scope for local bindings in the selected arm.
-fn specialize(tokens: &mut Vec<Token<'_>>, rules: &crate::Helpers) -> Result<()> {
+fn validate_and_specialize(
+    tokens: &mut Vec<Located<'_>>,
+    rules: Option<&crate::Helpers>,
+) -> Result<()> {
     struct Frame {
         end: &'static str,
         start: usize,
@@ -57,8 +102,11 @@ fn specialize(tokens: &mut Vec<Token<'_>>, rules: &crate::Helpers) -> Result<()>
     let mut stack = Vec::<Frame>::new();
     let mut skip = vec![0; tokens.len()];
     for i in 0..tokens.len() {
-        let Token::Tag(tag) = tokens[i] else { continue };
-        let (op, arg) = tag.split_once(' ').unwrap_or((tag, ""));
+        let line = tokens[i].line;
+        let Token::Tag(tag) = tokens[i].kind else {
+            continue;
+        };
+        let (op, arg) = parts(tag);
         match op {
             "if" | "for" | "block" | "revision" | "match" => {
                 let end = match op {
@@ -68,7 +116,13 @@ fn specialize(tokens: &mut Vec<Token<'_>>, rules: &crate::Helpers) -> Result<()>
                     "match" => "endmatch",
                     _ => "endrevision",
                 };
-                let known = rules.known.get(arg.trim()).copied().filter(|v| {
+                if op == "block" && (arg.is_empty() || arg.contains(char::is_whitespace)) {
+                    return Err(format!("line {line}: expected a block name"));
+                }
+                if op == "block" && stack.iter().any(|f| f.end == "endblock") {
+                    return Err(format!("line {line}: nested blocks are unsupported"));
+                }
+                let known = rules.and_then(|r| r.known.get(arg)).copied().filter(|v| {
                     // A true let-chain can introduce bindings anywhere in
                     // the predicate. Conservatively keep such chains intact.
                     op == "if"
@@ -85,25 +139,37 @@ fn specialize(tokens: &mut Vec<Token<'_>>, rules: &crate::Helpers) -> Result<()>
                 });
             }
             "else" => {
-                let f = stack.last_mut().ok_or("unexpected else")?;
+                let f = stack
+                    .last_mut()
+                    .ok_or_else(|| format!("line {line}: unexpected else"))?;
                 if f.branch.is_some() || !matches!(f.end, "endif" | "endfor") {
-                    return Err(format!("unexpected {tag}"));
+                    return Err(format!("line {line}: unexpected {tag}"));
                 }
                 if arg.is_empty() {
                     f.branch = Some(i);
-                } else if f.end == "endif" && arg.starts_with("if ") {
+                } else if f.end == "endif" && parts(arg).0 == "if" {
                     f.known = None;
                 } else {
-                    return Err(format!("unexpected {tag}"));
+                    return Err(format!("line {line}: unexpected {tag}"));
                 }
             }
             "endif" | "endfor" | "endblock" | "endrevision" | "endmatch" => {
                 let f = stack
                     .pop()
-                    .filter(|f| f.end == tag)
-                    .ok_or_else(|| format!("unexpected {tag}"))?;
+                    .filter(|f| f.end == op && (arg.is_empty() || op == "endblock"))
+                    .ok_or_else(|| format!("line {line}: unexpected {tag}"))?;
+                if op == "endblock" && !arg.is_empty() {
+                    let Token::Tag(open) = tokens[f.start].kind else {
+                        unreachable!()
+                    };
+                    let name = parts(open).1;
+                    if name != arg {
+                        return Err(format!("line {line}: expected endblock {name}, got {tag}"));
+                    }
+                    tokens[i].kind = Token::Tag("endblock");
+                }
                 if let Some(keep_first) = f.known {
-                    tokens[f.start] = Token::Scope;
+                    tokens[f.start].kind = Token::Scope;
                     match (keep_first, f.branch) {
                         (true, Some(mid)) => skip[mid] = i,
                         (false, Some(mid)) => skip[f.start + 1] = mid + 1,
@@ -116,7 +182,7 @@ fn specialize(tokens: &mut Vec<Token<'_>>, rules: &crate::Helpers) -> Result<()>
         }
     }
     if let Some(f) = stack.pop() {
-        return Err(format!("missing {}", f.end));
+        return Err(format!("line {}: missing {}", tokens[f.start].line, f.end));
     }
     let mut resume = 0;
     let mut index = 0;
@@ -134,11 +200,11 @@ fn specialize(tokens: &mut Vec<Token<'_>>, rules: &crate::Helpers) -> Result<()>
 
 // A candidate survives only when every expression in both branches is
 // revision-pure. A rejected parent may still contain eligible children.
-fn regions<'a>(source: &'a str, rules: Option<&crate::Helpers>) -> Result<Vec<Token<'a>>> {
-    let mut tokens = lex(source)?;
-    if let Some(rules) = rules.filter(|r| !r.known.is_empty()) {
-        specialize(&mut tokens, rules)?;
-    }
+fn regions<'a>(
+    mut tokens: Vec<Located<'a>>,
+    rules: Option<&crate::Helpers>,
+) -> Result<Vec<Located<'a>>> {
+    validate_and_specialize(&mut tokens, rules)?;
     let Some(rules) = rules.filter(|r| r.has_conditions()) else {
         return Ok(tokens);
     };
@@ -146,10 +212,10 @@ fn regions<'a>(source: &'a str, rules: Option<&crate::Helpers>) -> Result<Vec<To
     let mut stack = Vec::<(usize, bool)>::new();
     let mut explicit = 0usize;
     for (i, token) in tokens.iter().enumerate() {
-        let pure = match token {
+        let pure = match token.kind {
             Token::Text(_) => true,
             Token::Value(v) => rules.stable_value(v.strip_suffix("|safe").unwrap_or(v).trim()),
-            Token::Tag("revision") => {
+            Token::Tag("revision") | Token::InferredRevision => {
                 explicit += 1;
                 false
             }
@@ -172,13 +238,15 @@ fn regions<'a>(source: &'a str, rules: Option<&crate::Helpers>) -> Result<Vec<To
                     false
                 }
             }
-            Token::Tag(t) if t.starts_with("if ") => {
-                stack.push((i, explicit == 0 && rules.stable_condition(&t[3..])));
+            Token::Tag(t) if parts(t).0 == "if" => {
+                stack.push((i, explicit == 0 && rules.stable_condition(parts(t).1)));
                 continue;
             }
-            Token::Tag(t) => t
-                .strip_prefix("else if ")
-                .is_some_and(|s| rules.stable_condition(s)),
+            Token::Tag(t) => {
+                let (op, arg) = parts(t);
+                let (branch, cond) = parts(arg);
+                op == "else" && branch == "if" && rules.stable_condition(cond)
+            }
         };
         if !pure && let Some((_, ok)) = stack.last_mut() {
             *ok = false;
@@ -200,15 +268,21 @@ fn regions<'a>(source: &'a str, rules: Option<&crate::Helpers>) -> Result<Vec<To
             if ends[next] > 0 {
                 i = ends[next];
                 next = i;
-            } else if matches!(tokens[next], Token::Text(_)) {
+            } else if matches!(tokens[next].kind, Token::Text(_)) {
                 next += 1;
             } else {
                 break;
             }
         }
-        out.push(Token::Tag("revision"));
+        out.push(Located {
+            kind: Token::InferredRevision,
+            line: tokens[start].line,
+        });
         out.extend_from_slice(&tokens[start..i]);
-        out.push(Token::Tag("endrevision"));
+        out.push(Located {
+            kind: Token::Tag("endrevision"),
+            line: tokens[i - 1].line,
+        });
     }
     Ok(out)
 }
@@ -355,36 +429,57 @@ pub(crate) fn compile_rules(
             }
         }
     };
-    let tokens = regions(source, load.1)?;
+    let tokens = regions(lex(source)?, load.1)?;
     let mut code = String::new();
-    if let Some(Token::Tag(tag)) = tokens.first()
-        && let Some(parent) = tag.strip_prefix("extends ")
+    let first = tokens
+        .iter()
+        .position(|t| !matches!(t.kind, Token::Text(s) if s.trim().is_empty()));
+    if let Some(start) = first
+        && let Token::Tag(tag) = tokens[start].kind
+        && let ("extends", parent) = parts(tag)
     {
-        let base = (load.0)(filename(parent)?)?;
+        let line = tokens[start].line;
+        let base = filename(parent)
+            .and_then(&load.0)
+            .map_err(|e| format!("line {line}: {e}"))?;
+        let parent_tokens = lex(&base).map_err(|e| format!("{parent}: {e}"))?;
+        // A block in a specialized-away branch is still a valid override.
+        let names: HashSet<_> = parent_tokens
+            .iter()
+            .filter_map(|t| match t.kind {
+                Token::Tag(tag) if parts(tag).0 == "block" => Some(parts(tag).1),
+                _ => None,
+            })
+            .collect();
+        let parent_tokens = regions(parent_tokens, load.1).map_err(|e| format!("{parent}: {e}"))?;
         let mut blocks = HashMap::new();
-        let mut pos = 1;
+        let mut pos = start + 1;
         while pos < tokens.len() {
-            match tokens[pos] {
+            let line = tokens[pos].line;
+            match tokens[pos].kind {
                 Token::Text(t) if t.trim().is_empty() => pos += 1,
-                Token::Tag(t) if t.starts_with("block ") => {
-                    let name = &t[6..];
+                Token::Tag(t) if parts(t).0 == "block" => {
+                    let name = parts(t).1;
+                    if !names.contains(name) {
+                        return Err(format!("line {line}: unknown block {name} in {parent}"));
+                    }
                     let end = block_end(&tokens, pos)?;
                     if blocks.insert(name, &tokens[pos + 1..end]).is_some() {
-                        return Err(format!("duplicate block {name}"));
+                        return Err(format!("line {line}: duplicate block {name}"));
                     }
                     pos = end + 1;
                 }
-                _ => return Err("expected a block after extends".into()),
+                _ => return Err(format!("line {line}: expected a block after extends")),
             }
         }
         emit(
-            &regions(&base, load.1)?,
+            &parent_tokens,
             &blocks,
             &load,
             &adapt_tag,
             &mut emit_value,
             &mut code,
-            0,
+            (0, false),
         )?;
     } else {
         emit(
@@ -394,7 +489,7 @@ pub(crate) fn compile_rules(
             &adapt_tag,
             &mut emit_value,
             &mut code,
-            0,
+            (0, false),
         )?;
     }
     if !slots.is_empty() {
@@ -413,13 +508,13 @@ pub(crate) fn compile_rules(
     Ok(code)
 }
 
-fn block_end(tokens: &[Token], pos: usize) -> Result<usize> {
+fn block_end(tokens: &[Located], pos: usize) -> Result<usize> {
     tokens
         .iter()
         .enumerate()
         .skip(pos + 1)
-        .find_map(|(i, t)| matches!(t, Token::Tag("endblock")).then_some(i))
-        .ok_or_else(|| "missing endblock".into())
+        .find_map(|(i, t)| matches!(t.kind, Token::Tag("endblock")).then_some(i))
+        .ok_or_else(|| format!("line {}: missing endblock", tokens[pos].line))
 }
 
 fn push_literal(code: &mut String, text: &str) {
@@ -438,27 +533,29 @@ enum Emission<'a> {
 }
 
 fn emit(
-    tokens: &[Token],
-    blocks: &HashMap<&str, &[Token]>,
+    tokens: &[Located],
+    blocks: &HashMap<&str, &[Located]>,
     load: &(impl Fn(&str) -> Result<String>, Option<&crate::Helpers>),
     adapt: &impl Fn(&str, &str) -> String,
     emit_value: &mut impl FnMut(&mut String, &mut String, Emission),
     code: &mut String,
-    depth: usize,
+    (depth, in_loop): (usize, bool),
 ) -> Result<()> {
-    if depth > 32 {
-        return Err("include depth exceeds 32".into());
-    }
     let mut stack = Vec::new();
     let mut loops = Vec::new();
     let mut pending = String::new();
     let mut i = 0;
     while i < tokens.len() {
-        match tokens[i] {
+        let line = tokens[i].line;
+        match tokens[i].kind {
             Token::Scope => {
                 emit_value(code, &mut pending, Emission::Boundary);
                 stack.push("endif");
                 code.push_str("if true {\n");
+            }
+            Token::InferredRevision => {
+                stack.push("endrevision");
+                emit_value(code, &mut pending, Emission::Revision);
             }
             Token::Text(t) => pending.push_str(t),
             Token::Value(v) => {
@@ -470,7 +567,11 @@ fn emit(
             }
             Token::Tag(t) => {
                 emit_value(code, &mut pending, Emission::Boundary);
-                let (op, arg) = t.split_once(' ').unwrap_or((t, ""));
+                let (op, arg) = parts(t);
+                let inside_loop = in_loop || stack.contains(&"endfor");
+                if depth >= 32 && matches!(op, "include" | "block") {
+                    return Err(format!("line {line}: include depth exceeds 32"));
+                }
                 match op {
                     "block" => {
                         let end = block_end(tokens, i)?;
@@ -482,25 +583,35 @@ fn emit(
                             adapt,
                             emit_value,
                             code,
-                            depth + 1,
+                            (depth + 1, inside_loop),
                         )?;
                         i = end;
                     }
                     "include" => {
-                        let src = (load.0)(filename(arg)?)?;
+                        let src = filename(arg)
+                            .and_then(&load.0)
+                            .map_err(|e| format!("line {line}: {e}"))?;
                         code.push_str("{\n");
                         emit(
-                            &regions(&src, load.1)?,
+                            &lex(&src)
+                                .and_then(|tokens| regions(tokens, load.1))
+                                .map_err(|e| format!("{arg}: {e}"))?,
                             &HashMap::new(),
                             load,
                             adapt,
                             emit_value,
                             code,
-                            depth + 1,
-                        )?;
+                            (depth + 1, inside_loop),
+                        )
+                        .map_err(|e| format!("{arg}: {e}"))?;
                         code.push_str("}\n");
                     }
                     "revision" if arg.is_empty() => {
+                        if inside_loop {
+                            return Err(format!(
+                                "line {line}: revision inside a for loop would reuse the first iteration"
+                            ));
+                        }
                         stack.push("endrevision");
                         emit_value(code, &mut pending, Emission::Revision);
                     }
@@ -511,7 +622,7 @@ fn emit(
                     "match" => {
                         writeln!(code, "match {} {{", adapt(op, arg)).unwrap();
                         stack.push("when");
-                        while matches!(tokens.get(i+1), Some(Token::Text(t)) if t.trim().is_empty())
+                        while matches!(tokens.get(i+1).map(|t| t.kind), Some(Token::Text(t)) if t.trim().is_empty())
                         {
                             i += 1;
                         }
@@ -537,14 +648,15 @@ fn emit(
                     }
                     "else"
                         if stack.last() == Some(&"endif")
-                            && (arg.is_empty() || arg.starts_with("if ")) =>
+                            && (arg.is_empty() || parts(arg).0 == "if") =>
                     {
                         writeln!(code, "}} else {} {{", adapt(op, arg)).unwrap();
                     }
                     "let" => writeln!(code, "let {};", adapt(op, arg)).unwrap(),
                     "for" => {
-                        let (pat, expr) =
-                            arg.split_once(" in ").ok_or("expected for PAT in EXPR")?;
+                        let (pat, expr) = arg
+                            .split_once(" in ")
+                            .ok_or_else(|| format!("line {line}: expected for PAT in EXPR"))?;
                         stack.push("endfor");
                         loops.push((code.len(), pat, adapt(op, expr)));
                     }
@@ -580,7 +692,7 @@ fn emit(
                         stack.pop();
                         code.push_str("}\n");
                     }
-                    _ => return Err(format!("unsupported or mismatched tag: {t}")),
+                    _ => return Err(format!("line {line}: unsupported or mismatched tag: {t}")),
                 }
             }
         }
@@ -588,7 +700,10 @@ fn emit(
     }
     emit_value(code, &mut pending, Emission::Boundary);
     if let Some(end) = stack.pop() {
-        return Err(format!("missing {end}"));
+        return Err(format!(
+            "line {}: missing {end}",
+            tokens.last().unwrap().line
+        ));
     }
     Ok(())
 }
@@ -624,7 +739,7 @@ pub fn build(root: impl AsRef<std::path::Path>, entry: &str, output: &str) -> Re
 }
 
 /// Split a trusted layout immediately after a unique literal boundary.
-/// Compile each half as a separate parent with the same child overrides.
+/// Give each half only the overrides for blocks declared in that half.
 /// Keep local bindings within one half. Rust checks their scopes at build time.
 pub fn split_layout<'a>(layout: &'a str, boundary: &str) -> Result<(&'a str, &'a str)> {
     if boundary.is_empty() {
@@ -637,21 +752,13 @@ pub fn split_layout<'a>(layout: &'a str, boundary: &str) -> Result<(&'a str, &'a
         return Err("ambiguous layout boundary".into());
     }
     let prefix = &layout[..before.len() + boundary.len()];
-    let mut depth = 0usize;
-    let tokens = lex(prefix)?;
-    for token in &tokens {
-        if let Token::Tag(tag) = token {
-            match tag.split_whitespace().next() {
-                Some("if" | "for" | "block" | "revision") => depth += 1,
-                Some("endif" | "endfor" | "endblock" | "endrevision") => {
-                    depth = depth.checked_sub(1).ok_or("unbalanced layout")?
-                }
-                _ => {}
-            }
-        }
-    }
-    if depth != 0 || !matches!(tokens.last(),Some(Token::Text(t)) if t.ends_with(boundary)) {
-        return Err("layout boundary must be literal and at top level".into());
+    let mut tokens = lex(prefix)?;
+    validate_and_specialize(&mut tokens, None)?;
+    if !matches!(tokens.last().map(|t| t.kind), Some(Token::Text(t)) if t.ends_with(boundary)) {
+        let line = before.matches('\n').count() + 1;
+        return Err(format!(
+            "line {line}: layout boundary must be literal and at top level"
+        ));
     }
     Ok((prefix, after))
 }

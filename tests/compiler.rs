@@ -218,3 +218,87 @@ fn trimming_and_last_item_lookahead() {
     assert!(code.contains("__steel_empty"));
     assert!(code.contains("if !__steel_last"));
 }
+
+#[test]
+fn inheritance_checks_names_and_accepts_whitespace() {
+    let load = |_: &str| Ok("<{% block\tbody %}fallback{% endblock body %}>".to_owned());
+    let code = compile(" \n{% extends  \"base\" %}\n{% block  body %}{% if\nok %}yes{% endif %}{% endblock body %}", load, str::to_owned).unwrap();
+    assert!(code.contains("if ok {"));
+    assert!(code.contains("yes"));
+    assert!(!code.contains("fallback"));
+    for (source, expected) in [
+        (
+            "{% extends \"base\" %}\n{% block boddy %}{% endblock %}",
+            "unknown block boddy",
+        ),
+        (
+            "{% block body %}\n{% endblock other %}",
+            "expected endblock body",
+        ),
+        (
+            "{% extends \"base\" %}\n{% block %}{% endblock %}",
+            "block name",
+        ),
+    ] {
+        let err = compile(source, load, str::to_owned).unwrap_err();
+        assert!(err.contains("line 2") && err.contains(expected), "{err}");
+    }
+}
+
+#[test]
+fn raw_preserves_template_delimiters_and_resumes_parsing() {
+    let css = "@media print{#nav{display:none}} {{ x }} {% if %} #}";
+    let source = format!("{{% raw %}}{css}{{%  endraw\n%}}{{# hidden #}}{{{{ value }}}}");
+    let code = compile(&source, |_| unreachable!(), str::to_owned).unwrap();
+    assert!(code.contains(&format!("out.push_str({css:?})")));
+    assert!(code.contains("Value(&(value))"));
+    assert!(!code.contains("hidden"));
+}
+
+#[test]
+fn errors_point_to_original_opening_lines() {
+    for (source, line) in [
+        ("Я\n{% raw %}{{", 2),
+        ("a\n{# multi\nline -#}\n  {{", 4),
+        ("{% raw %}\n{% endif %}\n{% endraw %}\n{% unknown %}", 4),
+        ("\n{% if\nok %}\n", 2),
+        ("\n{% if ok %}\n{% endfor %}", 3),
+    ] {
+        let err = compile(source, |_| unreachable!(), str::to_owned).unwrap_err();
+        assert!(err.contains(&format!("line {line}:")), "{err}");
+    }
+}
+
+#[test]
+fn explicit_revision_cannot_capture_an_enclosing_iteration() {
+    let fragment = "\n{% revision %}{{ item }}{% endrevision %}";
+    let loop_body = |body: &str| format!("{{% for item in items %}}{body}{{% endfor %}}");
+    for source in [
+        loop_body(fragment),
+        loop_body("{% include \"row\" %}"),
+        format!("{{% extends \"base\" %}}{{% block row %}}{fragment}{{% endblock %}}"),
+    ] {
+        let err = compile(
+            &source,
+            |name| {
+                Ok(match name {
+                    "base" => loop_body("{% block row %}{% endblock %}"),
+                    "row" => fragment.into(),
+                    _ => unreachable!(),
+                })
+            },
+            str::to_owned,
+        )
+        .unwrap_err();
+        assert!(
+            err.contains("line 2") && err.contains("revision") && err.contains("loop"),
+            "{err}"
+        );
+    }
+    compile(
+        "{% revision %}{% for x in xs %}{{ x }}{% endfor %}{% endrevision %}",
+        |_| unreachable!(),
+        str::to_owned,
+    )
+    .unwrap();
+}

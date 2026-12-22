@@ -9,9 +9,9 @@ pool and the number of requests in flight.
 
 ```toml
 [dependencies]
-steel-template = { git = "https://github.com/maksimEgo/steel.git", tag = "v0.14.0" }
-steel-template-derive = { git = "https://github.com/maksimEgo/steel.git", tag = "v0.14.0" }
-steel-template-async = { git = "https://github.com/maksimEgo/steel.git", tag = "v0.14.0", features = ["axum"] }
+steel-template = { git = "https://github.com/maksimEgo/steel.git", tag = "v0.14.1" }
+steel-template-derive = { git = "https://github.com/maksimEgo/steel.git", tag = "v0.14.1" }
+steel-template-async = { git = "https://github.com/maksimEgo/steel.git", tag = "v0.14.1", features = ["axum"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
 ```
 
@@ -122,7 +122,8 @@ sections explicitly since each section has a separate Rust scope.
 let layout = "<head>{% block title %}{% endblock %}</head>\n<body>{{ name }}</body>";
 let child = r#"{% extends "base.html" %}{% block title %}<title>News</title>{% endblock %}"#;
 let (head, body) = steel_template::split_layout(layout, "</head>").unwrap();
-for section in [head, body] {
+// Each section accepts only overrides for blocks it declares.
+for (section, child) in [(head, child), (body, r#"{% extends "base.html" %}"#)] {
     let code = steel_template::compile(child, |file| {
         assert_eq!(file, "base.html");
         Ok(section.to_owned())

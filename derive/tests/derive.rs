@@ -176,3 +176,28 @@ fn segmented_template_keeps_old_revisions_alive() {
     assert_eq!(page.render_segmented().unwrap().to_string(), "B<b>New</b>!");
     assert_eq!(old.to_string(), first.to_string());
 }
+
+#[test]
+fn raw_css_and_multiline_tags_render_in_a_child_template() {
+    #[derive(Template)]
+    #[template(
+        dir = "tests/templates",
+        source = r#"
+{% extends "base.html" %}
+{% block  body %}{% raw %}@media print{#nav{display:none}}{% endraw %}{% if
+visible %}{{ label }}{% endif %}{% endblock body %}"#
+    )]
+    struct Page<'a> {
+        visible: bool,
+        label: &'a str,
+    }
+
+    let page = Page {
+        visible: true,
+        label: "A&B",
+    };
+    assert_eq!(
+        page.render().unwrap(),
+        "<main>@media print{#nav{display:none}}A&amp;B</main>"
+    );
+}

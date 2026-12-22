@@ -327,7 +327,12 @@ can evaluate a block more than once. Each call site keeps up to 16 KiB
 per current revision. A failed block is retried and oversized blocks
 render normally on each call.
 
-**The compiler trusts this annotation.** Never include user data, tokens,
+The compiler rejects explicit revision blocks inside a `for` body,
+including in an included template or an overridden block. All iterations
+would share one cache slot. You can put a loop **inside** a revision block
+when the revision determines the entire sequence and its rendered output.
+
+**The compiler cannot verify other data dependencies.** Never include user data, tokens,
 per-request URLs, time, changing counters or loop values from outside
 the block. A hit would replay another render's values. Keep side effects
 and async work outside the block. Bindings inside the block are local.

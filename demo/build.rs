@@ -6,9 +6,13 @@ fn main() -> Result<(), String> {
     let dir = env::var_os("OUT_DIR").unwrap();
     let dir = Path::new(&dir);
     let (head, body) = steel_template::split_layout(include_str!("templates/base.html"), "<main>")?;
-    for (name, parent) in [("first.rs", head), ("rest.rs", body)] {
+    // Only the second section declares the body block.
+    for (name, parent, child) in [
+        ("first.rs", head, r#"{% extends "base.html" %}"#),
+        ("rest.rs", body, include_str!("templates/page.html")),
+    ] {
         let code = steel_template::compile(
-            include_str!("templates/page.html"),
+            child,
             |name| match name {
                 "base.html" => Ok(parent.to_owned()),
                 "item.html" => Ok(include_str!("templates/item.html").to_owned()),
