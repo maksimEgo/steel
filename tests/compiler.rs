@@ -370,3 +370,34 @@ fn dashes_trim_whitespace_on_their_side() {
     let err = compile(source, |_| unreachable!(), str::to_owned).unwrap_err();
     assert!(err.starts_with("line 5:"), "{err}");
 }
+
+#[test]
+fn safe_filter_accepts_spaces() {
+    let compiled = |source: &str| compile(source, |_| unreachable!(), str::to_owned).unwrap();
+    for source in ["{{ x | safe }}", "{{ x| safe }}", "{{x |\nsafe}}"] {
+        assert_eq!(compiled(source), compiled("{{ x|safe }}"), "{source}");
+    }
+    for expr in ["a || safe", "a | unsafe", "(a | safe)", "safe"] {
+        let code = compiled(&format!("{{{{ {expr} }}}}"));
+        assert!(
+            code.contains(&format!("({expr})).render::<false>")),
+            "{code}"
+        );
+    }
+}
+
+#[test]
+fn match_requires_a_leading_arm() {
+    for body in [
+        "text{% when _ %}",
+        "{{ x }}{% when _ %}",
+        "",
+        "{% let a = 1 %}",
+    ] {
+        let source = format!("\n{{% match x %}}{body}{{% endmatch %}}");
+        let err = compile(&source, |_| unreachable!(), str::to_owned).unwrap_err();
+        assert!(err.starts_with("line 2: expected a when tag"), "{err}");
+    }
+    let source = "{% match x %}\n {# note #}\n{% when _ %}a{% endmatch %}";
+    assert!(compile(source, |_| unreachable!(), str::to_owned).is_ok());
+}
