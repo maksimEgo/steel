@@ -433,11 +433,11 @@ dependencies = [
 
 [[package]]
 name = "steel-template"
-version = "0.14.1"
+version = "0.15.0"
 
 [[package]]
 name = "steel-template-async"
-version = "0.14.1"
+version = "0.15.0"
 dependencies = [
  "axum",
  "flate2",
@@ -451,7 +451,7 @@ dependencies = [
 
 [[package]]
 name = "steel-template-derive"
-version = "0.14.1"
+version = "0.15.0"
 dependencies = [
  "proc-macro2",
  "quote",
