@@ -9,6 +9,16 @@ use std::fmt::{self, Write};
 pub use steel_template_compiler::{
     Helpers, build, compile, compile_cached, compile_optimized, split_layout,
 };
+#[cfg(feature = "derive")]
+pub use steel_template_derive::{AsyncTemplate, Template};
+
+// Compile and run the examples of the guides with cargo test.
+#[cfg(all(doctest, feature = "derive"))]
+#[doc = include_str!("../README.md")]
+struct Readme;
+#[cfg(all(doctest, feature = "derive"))]
+#[doc = include_str!("../docs/reference.md")]
+struct Reference;
 
 // The low bit distinguishes & from apostrophe, and bit 1 distinguishes
 // < from >. Independent reductions let LLVM compare all lanes at once.

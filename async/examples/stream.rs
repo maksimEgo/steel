@@ -1,8 +1,8 @@
 //! Compare a buffered response with streaming over loopback HTTP.
 use axum::{Router, response::Html, routing::get};
 use std::{io, num::NonZeroUsize, time::Duration};
+use steel_template::AsyncTemplate;
 use steel_template_async::{Fragment, Page, deadline};
-use steel_template_derive::AsyncTemplate;
 
 #[derive(AsyncTemplate)]
 #[template(source = "<p>{{ self.title().await }}</p>")]

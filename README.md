@@ -14,22 +14,20 @@ expressions in your templates. Dynamic text is HTML-escaped by default.
 
 ## Quick start
 
-Create a binary crate with `cargo new hello-steel`. In its `Cargo.toml`, add both entries
-under the existing `[dependencies]` heading. Cargo finds both packages in the same repository.
+Create a binary crate with `cargo new hello-steel`. In its `Cargo.toml`, add this entry
+under the existing `[dependencies]` heading.
 
 ```toml
-steel-template = { git = "https://github.com/maksimEgo/steel.git", tag = "v0.15.0" }
-steel-template-derive = { git = "https://github.com/maksimEgo/steel.git", tag = "v0.15.0" }
+steel-template = { git = "https://github.com/maksimEgo/steel.git", tag = "v0.15.0", features = ["derive"] }
 ```
 
-Commit your application's `Cargo.lock` to keep both packages on the same resolved revision.
-For a local checkout next to the application, use `path = "../steel"` for the core and
-`path = "../steel/derive"` for the macro in place of both the `git` and `tag` keys.
+Commit your application's `Cargo.lock` to keep the resolved revision. For a local checkout
+next to the application, use `path = "../steel"` in place of both the `git` and `tag` keys.
 
 Replace `src/main.rs` with this example and run `cargo run`.
 
 ```rust
-use steel_template_derive::Template;
+use steel_template::Template;
 
 #[derive(Template)]
 #[template(source = "<h1>{{ title }}</h1>{% for item in items %}<p>{{ item }}</p>{% else %}Empty{% endfor %}")]
@@ -168,9 +166,14 @@ cargo doc --locked --workspace --all-features --no-deps
 cargo bench --locked --bench render
 ```
 
-The [demo](demo/build.rs) uses the dependency-free core as both a build dependency and
-a runtime dependency. The [derive crate](derive/README.md) adds compile-time parsing with
-syn, quote and proc-macro2. The async crate is optional.
+| Crate | Purpose |
+|---|---|
+| `steel-template` | Runtime. Re-exports the compiler, and the macros with the `derive` feature |
+| [`steel-template-compiler`](compiler/README.md) | Compiler for build scripts, without third-party dependencies |
+| [`steel-template-derive`](derive/README.md) | Derive macros. Adds syn, quote and proc-macro2 |
+| [`steel-template-async`](async/README.md) | Optional concurrency, streaming and Axum support |
+
+The [demo](demo/build.rs) uses the compiler from its build script and needs no macros.
 
 The render benchmark verifies output equality and measures individual writes against
 scalar escaping and standard formatting. Measure your complete HTTP response separately.

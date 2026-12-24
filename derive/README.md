@@ -1,7 +1,8 @@
 # steel-template-derive
 
-Optional proc macro for the Steel Template runtime. Add both crates to
-your dependencies. The [workspace README](../README.md) covers setup,
+Derive macros for the Steel Template runtime. Enable the `derive` feature of
+`steel-template` and import `steel_template::Template`. A direct dependency on
+this crate keeps working and also needs `steel-template`. The [workspace README](../README.md) covers setup,
 template syntax, escaping and restrictions.
 
 The derive macro accepts named structs and preserves lifetimes, type

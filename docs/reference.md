@@ -23,12 +23,14 @@ Start with the [quick start](../README.md) for installation and the first render
 ## Build scripts
 
 See [demo/build.rs](../demo/build.rs) and [demo/src/main.rs](../demo/src/main.rs)
-for a complete application. Add steel-template as both a dependency and a
-build dependency. Rust 1.88 or newer is required. In build.rs, use
+for a complete application. Add steel-template as a dependency and
+steel-template-compiler as a build dependency. The runtime re-exports the
+compiler, so steel-template also works in both places. Rust 1.88 or newer
+is required. In build.rs, use
 
 ```rust,no_run
 fn main() -> Result<(), String> {
-    steel_template::build("templates", "page.html", "page.rs")
+    steel_template_compiler::build("templates", "page.html", "page.rs")
 }
 ```
 
@@ -154,7 +156,7 @@ methods are also available.
 
 ```rust
 use steel_template::{inline, Inline, Writer};
-use steel_template_derive::Template;
+use steel_template::Template;
 
 #[derive(Template)]
 #[template(source = "{{ self.badge()|safe }}")]
@@ -216,7 +218,7 @@ fn status(w: &mut steel_template::Writer<'_>, index: usize) {
 | `render_pooled()` and `render_pooled_async()` | Owned RenderBuffer, recycled on drop |
 
 ```rust
-use steel_template_derive::Template;
+use steel_template::Template;
 
 #[derive(Template)]
 #[template(source="<p>{{ message }}</p>")]
@@ -275,7 +277,7 @@ support that destination too.
 
 ```rust
 use std::sync::Arc;
-use steel_template_derive::Template;
+use steel_template::Template;
 
 #[derive(Template)]
 #[template(segmented, source = "{% revision %}<nav>{{ steel_revision.as_str() }}</nav>{% endrevision %}<p>{{ user }}</p>")]
@@ -365,7 +367,7 @@ iteration order and included templates, depends only on immutable shared
 settings. A hit appends the finished HTML in one write and skips the block.
 
 ```rust
-use steel_template_derive::Template;
+use steel_template::Template;
 use std::sync::Arc;
 
 struct Settings {

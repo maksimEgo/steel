@@ -4,14 +4,6 @@ use quote::quote;
 use std::{cell::RefCell, collections::BTreeSet, env, fs, path::PathBuf};
 use syn::{Data, DeriveInput, Error, Fields, LitStr, Type, parse_macro_input};
 
-// Compile and run the examples of the guides with cargo test.
-#[cfg(doctest)]
-#[doc = include_str!("../../README.md")]
-struct Readme;
-#[cfg(doctest)]
-#[doc = include_str!("../../docs/reference.md")]
-struct Reference;
-
 #[proc_macro_derive(Template, attributes(template))]
 pub fn derive_template(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);

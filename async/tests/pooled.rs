@@ -1,4 +1,4 @@
-use steel_template_derive::AsyncTemplate;
+use steel_template::AsyncTemplate;
 
 #[derive(AsyncTemplate)]
 #[template(source = "<p>{{ self.text().await }}</p>")]
