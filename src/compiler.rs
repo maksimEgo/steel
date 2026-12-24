@@ -52,6 +52,16 @@ fn parts(tag: &str) -> (&str, &str) {
     (op, arg.trim_start())
 }
 
+// Split off a trailing safe filter. A logical or with a variable named safe
+// remains an expression.
+fn safe_filter(value: &str) -> (&str, bool) {
+    value
+        .strip_suffix("safe")
+        .and_then(|v| v.trim_end().strip_suffix('|'))
+        .filter(|v| !v.ends_with('|'))
+        .map_or((value, false), |v| (v.trim_end(), true))
+}
+
 // A dash next to a delimiter trims the whitespace on that side of the tag.
 fn trim_marks(body: &str) -> (bool, &str, bool) {
     let (left, body) = match body.strip_prefix('-') {
@@ -253,7 +263,7 @@ fn regions<'a>(
     for (i, token) in tokens.iter().enumerate() {
         let pure = match token.kind {
             Token::Text(_) => true,
-            Token::Value(v) => rules.stable_value(v.strip_suffix("|safe").unwrap_or(v).trim()),
+            Token::Value(v) => rules.stable_value(safe_filter(v).0),
             Token::Tag("revision") | Token::InferredRevision => {
                 explicit += 1;
                 false
@@ -634,10 +644,7 @@ fn emit(
             }
             Token::Text(t) => pending.push_str(t),
             Token::Value(v) => {
-                let (expr, raw) = match v.strip_suffix("|safe") {
-                    Some(expr) => (expr.trim(), true),
-                    None => (v, false),
-                };
+                let (expr, raw) = safe_filter(v);
                 check(at, v, expr)?;
                 emit_value(code, &mut pending, Emission::Value(expr, raw));
             }
@@ -702,6 +709,10 @@ fn emit(
                         while matches!(tokens.get(i+1).map(|t| t.kind), Some(Token::Text(t)) if t.trim().is_empty())
                         {
                             i += 1;
+                        }
+                        if !matches!(tokens.get(i+1).map(|t| t.kind), Some(Token::Tag(t)) if parts(t).0 == "when")
+                        {
+                            return Err(format!("{at}: expected a when tag directly after {t}"));
                         }
                     }
                     "when" if matches!(stack.last(), Some(&"when" | &"endmatch")) => {
