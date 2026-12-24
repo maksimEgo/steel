@@ -6,16 +6,73 @@ use std::sync::{
 };
 
 type Revision = dyn Any + Send + Sync;
-type Entry = (Weak<Revision>, Arc<Fragments>);
+type Entry<T> = (Weak<Revision>, Arc<T>);
 
-/// One cache per compiled template. A weak identity keeps the address unique
-/// without retaining old settings. In-flight renders keep their own fragments.
+// Enough for a few locales or tenants. Every template and list keeps its own.
+const REVISIONS: usize = 4;
+
+/// Values of the most recent revisions, latest first. A weak identity keeps
+/// the address unique without retaining old settings.
+struct Recent<T>([Option<Entry<T>>; REVISIONS]);
+
+impl<T> Recent<T> {
+    const fn new() -> Self {
+        Self([const { None }; REVISIONS])
+    }
+
+    #[inline]
+    fn get<R>(&mut self, revision: &Arc<R>) -> Option<&Arc<T>> {
+        let key = Arc::as_ptr(revision).cast::<()>();
+        if !matches!(&self.0[0], Some((id, _)) if id.as_ptr().cast::<()>() == key) {
+            self.promote(key)?;
+        }
+        self.0[0].as_ref().map(|(_, value)| value)
+    }
+
+    // Keep the search out of the path for an unchanged revision.
+    #[inline(never)]
+    fn promote(&mut self, key: *const ()) -> Option<()> {
+        let found = self
+            .0
+            .iter()
+            .position(|entry| matches!(entry, Some((id, _)) if id.as_ptr().cast::<()>() == key))?;
+        self.0[..=found].rotate_right(1);
+        Some(())
+    }
+
+    /// Return the replaced entries, so that the caller can drop them after
+    /// unlocking. This includes all revisions that are no longer in use.
+    #[must_use]
+    fn insert<R: Any + Send + Sync>(&mut self, revision: &Arc<R>, value: Arc<T>) -> Self {
+        let id: Weak<Revision> = Arc::downgrade(revision) as Weak<R>;
+        let key = id.as_ptr().cast::<()>();
+        let mut old = Self::new();
+        for (entry, old) in self.0.iter_mut().zip(&mut old.0) {
+            if entry
+                .as_ref()
+                .is_some_and(|(id, _)| id.strong_count() == 0 || id.as_ptr().cast::<()>() == key)
+            {
+                *old = entry.take();
+            }
+        }
+        let free = self.0.iter().position(Option::is_none);
+        let last = free.unwrap_or(REVISIONS - 1);
+        self.0[..=last].rotate_right(1);
+        if let Some(least_recent) = self.0[0].replace((id, value)) {
+            old.0[last] = Some(least_recent);
+        }
+        old
+    }
+}
+
+/// One cache per compiled template with the fragments of recent revisions.
+/// In-flight renders keep their own fragments.
 #[doc(hidden)]
-pub struct SnapshotCache(Mutex<Option<Entry>>);
+pub struct SnapshotCache(Mutex<Recent<Fragments>>);
 
 impl SnapshotCache {
     pub const fn new() -> Self {
-        Self(Mutex::new(None))
+        Self(Mutex::new(Recent::new()))
     }
 
     pub fn snapshot<T: Any + Send + Sync>(
@@ -23,16 +80,16 @@ impl SnapshotCache {
         revision: &Arc<T>,
         count: usize,
     ) -> Arc<Fragments> {
-        let mut entry = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((id, fragments)) = &*entry
-            && id.as_ptr().cast::<()>() == Arc::as_ptr(revision).cast::<()>()
+        let mut recent = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(fragments) = recent.get(revision)
             && fragments.0.len() == count
         {
             return Arc::clone(fragments);
         }
-        let id: Weak<Revision> = Arc::downgrade(revision) as Weak<T>;
         let slots = Arc::new(Fragments((0..count).map(|_| OnceLock::new()).collect()));
-        *entry = Some((id, Arc::clone(&slots)));
+        let old = recent.insert(revision, Arc::clone(&slots));
+        drop(recent);
+        drop(old);
         slots
     }
 }
@@ -212,31 +269,30 @@ impl Flags {
     }
 }
 
-/// One typed value per immutable revision. In-flight renders keep their own Arc.
-/// The initializer runs outside the mutex. Concurrent cold misses may compute
-/// the same value independently.
-pub struct Memo<T>(Mutex<Option<(Weak<Revision>, Arc<T>)>>);
+/// One typed value for each of the four most recent immutable revisions.
+/// In-flight renders keep their own Arc. The initializer runs outside the
+/// mutex. Concurrent cold misses may compute the same value independently.
+pub struct Memo<T>(Mutex<Recent<T>>);
 
 impl<T> Memo<T> {
     pub const fn new() -> Self {
-        Self(Mutex::new(None))
+        Self(Mutex::new(Recent::new()))
     }
     pub fn get<R: Any + Send + Sync>(&self, revision: &Arc<R>, init: impl FnOnce() -> T) -> Arc<T> {
+        if let Some(value) = self
+            .0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(revision)
         {
-            let current = self.0.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some((id, value)) = &*current
-                && id.as_ptr().cast::<()>() == Arc::as_ptr(revision).cast::<()>()
-            {
-                return value.clone();
-            }
+            return value.clone();
         }
         let result = Arc::new(init());
-        let id: Weak<Revision> = Arc::downgrade(revision) as Weak<R>;
         let old = self
             .0
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .replace((id, result.clone()));
+            .insert(revision, result.clone());
         drop(old);
         result
     }

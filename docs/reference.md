@@ -104,8 +104,8 @@ The generated code and template expressions must be trusted. The compiler
 does not verify that the helpers are pure.
 
 For cache and list rules, provide `steel_revision: &Arc<T>` in scope.
-Use a new Arc when any relevant configuration changes. Lists keep a single
-current value per call site. Concurrent misses can compute twice. In-flight
+Use a new Arc when any relevant configuration changes. Lists keep the values
+of the four most recent revisions per call site. Concurrent misses can compute twice. In-flight
 renders hold the old value until completion. List memory is proportional to
 the returned Vec, so only register bounded public data. Avoid viewer-specific
 helpers, mutable globals, time-dependent output and local bindings that
@@ -345,11 +345,13 @@ Avoid shadowing a selected expression in other scopes or includes. A value
 cached for the wrong scope may be served to other users. The standard
 `compile` and `build` entry points leave caching disabled.
 
-Each generated template keeps one active revision. The cache uses a short
+Each generated template keeps the four most recent revisions, so a few
+locales or tenants can alternate without rendering fragments again. The
+HTML of a dropped revision is released when a new one arrives. The cache uses a short
 mutex acquisition per render. HTML generation runs outside the lock.
 Concurrent first users may both evaluate the same expression. In-flight
 renders keep their own slots during an update. Failed writes and fragments
-larger than 16 KiB are never stored. Frequent changes of revision can
+larger than 16 KiB are never stored. More than four active revisions can
 reduce hit rates. Benchmark under your expected concurrency.
 
 To group neighboring cached values and static markup, call
@@ -393,7 +395,7 @@ With build scripts, bind `steel_revision` to a reference to an
 `Arc<T>` where `T: Send + Sync + 'static`. The derive macro borrows the
 field for you. Replace the Arc on every change. Concurrent cold renders
 can evaluate a block more than once. Each call site keeps up to 16 KiB
-per current revision. A failed block is retried and oversized blocks
+per cached revision. A failed block is retried and oversized blocks
 render normally on each call.
 
 The compiler rejects explicit revision blocks inside a `for` body,
@@ -474,7 +476,7 @@ Run `cargo bench -p steel-demo --bench helpers --locked` to compare the
 same two templates with plain helpers, a warm revision, and alternating
 revisions. The benchmark checks byte equality before timing, reuses the
 output buffer and changes the customer and amount each iteration. With
-alternating revisions the one-entry caches have to refill on each call.
+two alternating revisions both stay cached.
 
 Run `cargo bench -p steel-demo --bench regions` to compare the same
 template with the annotation removed, a stable revision and alternating
