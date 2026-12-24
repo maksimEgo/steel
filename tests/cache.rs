@@ -175,3 +175,65 @@ fn typed_values_do_not_hold_revisions_and_remain_valid_after_reloads() {
     assert_eq!(*old, vec![1, 2]);
     assert_eq!(*next, vec![3]);
 }
+
+#[test]
+fn four_recent_revisions_stay_cached() {
+    let cache = SnapshotCache::new();
+    let memo = Memo::new();
+    let revisions: Vec<_> = (0..5).map(Arc::new).collect();
+    let load = |i: usize| {
+        (
+            cache.snapshot(&revisions[i], 1),
+            memo.get(&revisions[i], || i),
+        )
+    };
+    let first: Vec<_> = (0..4).map(load).collect();
+    // Reading revision 0 again leaves revision 1 as the least recent one.
+    for i in [3, 2, 1, 3, 2, 0] {
+        let (slots, value) = load(i);
+        assert!(Arc::ptr_eq(&slots, &first[i].0) && Arc::ptr_eq(&value, &first[i].1));
+    }
+    load(4);
+    for i in [0, 2, 3] {
+        let (slots, value) = load(i);
+        assert!(Arc::ptr_eq(&slots, &first[i].0) && Arc::ptr_eq(&value, &first[i].1));
+    }
+    let (slots, value) = load(1);
+    assert!(!Arc::ptr_eq(&slots, &first[1].0) && !Arc::ptr_eq(&value, &first[1].1));
+    assert_eq!(*value, 1);
+}
+
+#[test]
+fn dropped_revisions_are_released_before_live_ones() {
+    let memo = Memo::new();
+    let live: Vec<_> = (0..3).map(Arc::new).collect();
+    let kept: Vec<_> = live.iter().map(|r| memo.get(r, || **r)).collect();
+    // Every reload replaces the previous one instead of a live revision.
+    for reload in 10..20 {
+        let revision = Arc::new(reload);
+        let value = Arc::downgrade(&memo.get(&revision, || reload));
+        assert_eq!(value.strong_count(), 1);
+        drop(revision);
+        memo.get(&Arc::new(0), || 0);
+        assert_eq!(value.strong_count(), 0);
+    }
+    for (revision, value) in live.iter().zip(&kept) {
+        assert!(Arc::ptr_eq(value, &memo.get(revision, || panic!())));
+    }
+}
+
+#[test]
+fn replaced_values_are_dropped_outside_the_lock() {
+    static MEMO: Memo<Reenter> = Memo::new();
+    struct Reenter(bool);
+    impl Drop for Reenter {
+        fn drop(&mut self) {
+            if self.0 {
+                MEMO.get(&Arc::new(()), || Reenter(false));
+            }
+        }
+    }
+    drop(MEMO.get(&Arc::new(()), || Reenter(true)));
+    // The first revision is gone. Replacing it must not deadlock.
+    MEMO.get(&Arc::new(()), || Reenter(false));
+}
