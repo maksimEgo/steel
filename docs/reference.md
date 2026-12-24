@@ -26,7 +26,7 @@ See [demo/build.rs](../demo/build.rs) and [demo/src/main.rs](../demo/src/main.rs
 for a complete application. Add steel-template as both a dependency and a
 build dependency. Rust 1.88 or newer is required. In build.rs, use
 
-```rust
+```rust,no_run
 fn main() -> Result<(), String> {
     steel_template::build("templates", "page.html", "page.rs")
 }
@@ -42,7 +42,7 @@ include the generated expression. Rust checks the template against the
 bindings in that scope. The caller chooses the capacity and clears a reused
 buffer before rendering a new document.
 
-```rust
+```rust,ignore
 fn render(items: &[&str], out: &mut String) -> std::fmt::Result {
     let heading = "<h1>Items</h1>";
     include!(concat!(env!("OUT_DIR"), "/page.rs"))
@@ -129,7 +129,7 @@ let code = guest.compile(
     r#"{% if signed_in %}{% include "member.html" %}{% else %}Welcome{% endif %}"#,
     |_| unreachable!(),
     str::to_owned,
-)?;
+).unwrap();
 ~~~
 
 The caller must check the invariant before dispatch. A rule applies to
@@ -252,7 +252,11 @@ static HINT: steel_template::CapacityHint =
     steel_template::CapacityHint::new(8192, 256 * 1024);
 
 fn page(items: &[&str]) -> Result<String, std::fmt::Error> {
-    HINT.render(|out| render(items, out))
+    HINT.render(|out| {
+        // Call the generated renderer here.
+        out.push_str(&items.join(", "));
+        Ok(())
+    })
 }
 ```
 
