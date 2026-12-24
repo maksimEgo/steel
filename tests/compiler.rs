@@ -336,3 +336,37 @@ fn errors_name_the_file_they_come_from() {
         assert!(err.starts_with(expected), "{err}");
     }
 }
+
+#[test]
+fn dashes_trim_whitespace_on_their_side() {
+    let compiled = |source: &str| compile(source, |_| unreachable!(), str::to_owned).unwrap();
+    for (trimmed, plain) in [
+        ("a \n {{- x }} b", "a{{ x }} b"),
+        ("a {{ x -}} \n b", "a {{ x }}b"),
+        ("a {{- -x -}} b", "a{{ -x }}b"),
+        (
+            "<ul>\n  {%- for x in y -%}\n  <li>\n  {%- endfor -%}\n</ul>",
+            "<ul>{% for x in y %}<li>{% endfor %}</ul>",
+        ),
+        ("a {#- c #} b", "a b"),
+        ("a {# c -#} b", "a b"),
+        ("a {#-#} b", "a b"),
+        (
+            "a {%- raw -%} {{- x -}} {%- endraw -%} b",
+            "a{% raw %}{{- x -}}{% endraw %}b",
+        ),
+        // Only a tag trims. Raw text keeps its own whitespace.
+        (
+            "{% raw %} a {% endraw %}{{- x }}",
+            "{% raw %} a {% endraw %}{{ x }}",
+        ),
+    ] {
+        assert_eq!(compiled(trimmed), compiled(plain), "{trimmed}");
+    }
+    // A space keeps the unary minus.
+    assert!(compiled("{{ -x }}").contains("(-x)"));
+    // Trimmed newlines still count towards reported lines.
+    let source = "a\n\n{{- x -}}\n\n{% unknown %}";
+    let err = compile(source, |_| unreachable!(), str::to_owned).unwrap_err();
+    assert!(err.starts_with("line 5:"), "{err}");
+}

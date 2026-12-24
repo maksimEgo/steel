@@ -52,16 +52,28 @@ fn parts(tag: &str) -> (&str, &str) {
     (op, arg.trim_start())
 }
 
+// A dash next to a delimiter trims the whitespace on that side of the tag.
+fn trim_marks(body: &str) -> (bool, &str, bool) {
+    let (left, body) = match body.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, body),
+    };
+    let (body, right) = match body.strip_suffix('-') {
+        Some(rest) => (rest, true),
+        None => (body, false),
+    };
+    (left, body.trim(), right)
+}
+
 fn lex(mut input: &str) -> Result<Vec<Located<'_>>> {
     let mut tokens = Vec::new();
     let mut line = 1;
     while let Some(i) = input.match_indices('{').find_map(|(i, _)| {
         matches!(input.as_bytes().get(i + 1), Some(b'{' | b'%' | b'#')).then_some(i)
     }) {
-        if i > 0 {
-            tokens.push(Located::new(Token::Text(&input[..i]), line));
-            line += input[..i].matches('\n').count();
-        }
+        let text = &input[..i];
+        let text_line = line;
+        line += text.matches('\n').count();
         input = &input[i..];
         let mark = &input[..2];
         let end = match mark {
@@ -72,32 +84,36 @@ fn lex(mut input: &str) -> Result<Vec<Located<'_>>> {
         let (body, mut tail) = input[2..]
             .split_once(end)
             .ok_or_else(|| format!("line {line}: missing {end}"))?;
+        let (left, body, mut right) = trim_marks(body);
+        let text = if left { text.trim_end() } else { text };
+        if !text.is_empty() {
+            tokens.push(Located::new(Token::Text(text), text_line));
+        }
         let kind = match mark {
-            "{{" => Some(Token::Value(body.trim())),
-            "{%" if body.trim() == "raw" => {
+            "{{" => Some(Token::Value(body)),
+            "{%" if body == "raw" => {
                 let raw = tail;
-                let (start, rest) = raw
+                let (text, rest, trim) = raw
                     .match_indices("{%")
                     .find_map(|(pos, _)| {
-                        let rest = raw[pos + 2..]
-                            .trim_start()
-                            .strip_prefix("endraw")?
-                            .trim_start()
-                            .strip_prefix("%}")?;
-                        Some((pos, rest))
+                        let (tag, rest) = raw[pos + 2..].split_once("%}")?;
+                        let (left, name, trim) = trim_marks(tag);
+                        let text = &raw[..pos];
+                        let text = if left { text.trim_end() } else { text };
+                        (name == "endraw").then_some((text, rest, trim))
                     })
                     .ok_or_else(|| format!("line {line}: missing endraw"))?;
+                let text = if right { text.trim_start() } else { text };
+                right = trim;
                 tail = rest;
-                Some(Token::Text(&raw[..start]))
+                Some(Token::Text(text))
             }
-            "{%" => Some(Token::Tag(body.trim())),
-            _ => {
-                if body.ends_with('-') {
-                    tail = tail.trim_start();
-                }
-                None
-            }
+            "{%" => Some(Token::Tag(body)),
+            _ => None,
         };
+        if right {
+            tail = tail.trim_start();
+        }
         if let Some(kind) = kind {
             tokens.push(Located::new(kind, line));
         }
