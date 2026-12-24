@@ -9,8 +9,8 @@ pool and the number of requests in flight.
 
 ```toml
 [dependencies]
-steel-template = { git = "https://github.com/maksimEgo/steel.git", tag = "v0.16.0", features = ["derive"] }
-steel-template-async = { git = "https://github.com/maksimEgo/steel.git", tag = "v0.16.0", features = ["axum"] }
+steel-template = { git = "https://github.com/maksimEgo/steel.git", tag = "v0.16.1", features = ["derive"] }
+steel-template-async = { git = "https://github.com/maksimEgo/steel.git", tag = "v0.16.1", features = ["axum"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
 ```
 

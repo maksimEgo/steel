@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.16.1] - 2026-12-24
+
+### Performance
+
+- Fragment caches and `Memo` keep the four most recent revisions instead of one.
+  A few locales or tenants can alternate without rendering fragments or loading
+  lists again. A 1.6 KB page with two alternating revisions takes about 33 ns
+  instead of 720 ns. Cached HTML and lists can use up to four times more memory.
+  Cycling through more than four revisions makes each miss about 30 to 80 ns slower.
+- Write `Cow<str>` values as fast as `&str`, saving 3 to 4 ns per value.
+
 ## [0.16.0] - 2026-12-24
 
 ### Added
@@ -81,6 +92,7 @@ Install the core and derive crates from the same Git tag. See the
 [quick start](https://github.com/maksimEgo/steel/blob/v0.14.0/README.md#quick-start)
 and [async examples](https://github.com/maksimEgo/steel/blob/v0.14.0/async/README.md).
 
+[0.16.1]: https://github.com/maksimEgo/steel/releases/tag/v0.16.1
 [0.16.0]: https://github.com/maksimEgo/steel/releases/tag/v0.16.0
 [0.15.0]: https://github.com/maksimEgo/steel/releases/tag/v0.15.0
 [0.14.1]: https://github.com/maksimEgo/steel/releases/tag/v0.14.1
