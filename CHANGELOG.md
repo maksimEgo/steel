@@ -1,5 +1,32 @@
 # Changelog
 
+## [0.15.0] - 2026-12-24
+
+### Changed
+
+- A dash next to a delimiter now trims whitespace on that side of expressions,
+  tags, comments and raw blocks. **`{{-x}}` no longer negates the value.** Write
+  `{{ -x }}` instead. Comments that start with a dash now trim preceding whitespace.
+- `{{ x | safe }}` with spaces is the safe filter. It was a bitwise or with a
+  variable named `safe`. Write `{{ (x | safe) }}` for that expression.
+
+### Added
+
+- Name the template file in every compile error, including errors in a parent layout.
+- The derive macro reports invalid Rust with the template file, line and fragment.
+  This enables the `full` feature of syn. Unknown names and type errors still
+  come from rustc without a template line.
+
+### Fixed
+
+- Reject content between `{% match %}` and the first `{% when %}` with a template
+  error. It used to produce invalid Rust.
+
+### Documentation and tests
+
+- Organize the reference by topic and run its examples and the README as doctests.
+- Test diagnostics with trybuild and the compiler with random templates.
+
 ## [0.14.1] - 2026-12-22
 
 - Reject unknown block overrides and mismatched closing names. When compiling a
@@ -37,5 +64,6 @@ Install the core and derive crates from the same Git tag. See the
 [quick start](https://github.com/maksimEgo/steel/blob/v0.14.0/README.md#quick-start)
 and [async examples](https://github.com/maksimEgo/steel/blob/v0.14.0/async/README.md).
 
+[0.15.0]: https://github.com/maksimEgo/steel/releases/tag/v0.15.0
 [0.14.1]: https://github.com/maksimEgo/steel/releases/tag/v0.14.1
 [0.14.0]: https://github.com/maksimEgo/steel/releases/tag/v0.14.0

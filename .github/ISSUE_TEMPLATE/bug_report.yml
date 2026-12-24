@@ -6,7 +6,7 @@ body:
     id: environment
     attributes:
       label: Steel version, Rust version and target
-      placeholder: "Steel 0.14.1, rustc 1.88.0, x86_64-unknown-linux-gnu"
+      placeholder: "Steel 0.15.0, rustc 1.88.0, x86_64-unknown-linux-gnu"
     validations:
       required: true
   - type: textarea
