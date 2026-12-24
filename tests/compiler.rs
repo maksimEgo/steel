@@ -302,3 +302,37 @@ fn explicit_revision_cannot_capture_an_enclosing_iteration() {
     )
     .unwrap();
 }
+
+#[test]
+fn errors_name_the_file_they_come_from() {
+    let load = |name: &str| {
+        Ok(match name {
+            "base.html" => "\n\n{% block body %}{% endblock %}{% include \"row.html\" %}",
+            "bad.html" => "\n\n\n{% unknown %}{% block body %}{% endblock %}",
+            _ => "\n{% unknown %}",
+        }
+        .to_owned())
+    };
+    for (source, expected) in [
+        // A bad tag in the parent, in its include and in the page itself.
+        (
+            "{% extends \"bad.html\" %}",
+            "\"bad.html\": line 4: unsupported",
+        ),
+        (
+            "{% extends \"base.html\" %}",
+            "\"base.html\": \"row.html\": line 2: unsupported",
+        ),
+        (
+            "{% extends \"base.html\" %}\n{% block body %}{% unknown %}{% endblock %}",
+            "line 2: unsupported",
+        ),
+        (
+            "{% include \"row.html\" %}",
+            "\"row.html\": line 2: unsupported",
+        ),
+    ] {
+        let err = compile(source, load, str::to_owned).unwrap_err();
+        assert!(err.starts_with(expected), "{err}");
+    }
+}

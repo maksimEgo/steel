@@ -69,19 +69,21 @@ fn expand(input: &DeriveInput, asynchronous: bool) -> syn::Result<proc_macro2::T
         dependencies.borrow_mut().insert(file);
         Ok(text)
     };
-    let text = match (source, path) {
-        (Some(text), None) => text,
-        (None, Some(file)) => load(&file).map_err(|e| fail(&e))?,
+    // Errors in an inline source already point at its struct.
+    let (text, entry) = match (source, path) {
+        (Some(text), None) => (text, String::new()),
+        (None, Some(file)) => (load(&file).map_err(|e| fail(&e))?, format!("{file}: ")),
         _ => {
             return Err(fail(
                 "set exactly one of #[template(path = \"...\")] or #[template(source = \"...\")]",
             ));
         }
     };
-    let block = steel_template::compile(&text, load, str::to_owned).map_err(|e| fail(&e))?;
+    let block = steel_template::compile(&text, load, str::to_owned)
+        .map_err(|e| fail(&format!("{entry}{e}")))?;
     let body = block
         .parse::<proc_macro2::TokenStream>()
-        .map_err(|e| fail(&format!("invalid Rust in template: {e}")))?;
+        .map_err(|e| fail(&format!("{entry}invalid Rust in template: {e}")))?;
     let files = dependencies
         .into_inner()
         .into_iter()
@@ -199,6 +201,24 @@ fn expand(input: &DeriveInput, asynchronous: bool) -> syn::Result<proc_macro2::T
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn errors_name_the_template_file() {
+        for (path, expected) in [
+            ("broken.html", "broken.html: line 2: unsupported"),
+            (
+                "broken_parent.html",
+                "broken_parent.html: \"broken.html\": line 2: unsupported",
+            ),
+        ] {
+            let input = format!(
+                r#"#[template(dir="tests/templates/invalid",path="{path}")] struct Broken {{}}"#
+            );
+            let input = syn::parse_str::<DeriveInput>(&input).unwrap();
+            let error = expand(&input, false).unwrap_err().to_string();
+            assert!(error.contains(expected), "{path}: {error}");
+        }
+    }
 
     #[test]
     fn rejects_ambiguous_or_missing_settings() {

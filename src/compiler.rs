@@ -16,6 +16,35 @@ enum Token<'a> {
 struct Located<'a> {
     kind: Token<'a>,
     line: usize,
+    // Set for tokens of a parent layout, which are emitted together with
+    // overrides from the page. Includes add their name to the whole error.
+    file: Option<&'a str>,
+}
+
+impl<'a> Located<'a> {
+    fn new(kind: Token<'a>, line: usize) -> Self {
+        Self {
+            kind,
+            line,
+            file: None,
+        }
+    }
+    /// Prefix an error from an included file with the path leading to it.
+    fn within(&self, include: &str, error: &str) -> String {
+        match self.file {
+            Some(file) => format!("{file}: {include}: {error}"),
+            None => format!("{include}: {error}"),
+        }
+    }
+}
+
+impl std::fmt::Display for Located<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Some(file) = self.file {
+            write!(f, "{file}: ")?;
+        }
+        write!(f, "line {}", self.line)
+    }
 }
 
 fn parts(tag: &str) -> (&str, &str) {
@@ -30,10 +59,7 @@ fn lex(mut input: &str) -> Result<Vec<Located<'_>>> {
         matches!(input.as_bytes().get(i + 1), Some(b'{' | b'%' | b'#')).then_some(i)
     }) {
         if i > 0 {
-            tokens.push(Located {
-                kind: Token::Text(&input[..i]),
-                line,
-            });
+            tokens.push(Located::new(Token::Text(&input[..i]), line));
             line += input[..i].matches('\n').count();
         }
         input = &input[i..];
@@ -73,16 +99,13 @@ fn lex(mut input: &str) -> Result<Vec<Located<'_>>> {
             }
         };
         if let Some(kind) = kind {
-            tokens.push(Located { kind, line });
+            tokens.push(Located::new(kind, line));
         }
         line += input[..input.len() - tail.len()].matches('\n').count();
         input = tail;
     }
     if !input.is_empty() {
-        tokens.push(Located {
-            kind: Token::Text(input),
-            line,
-        });
+        tokens.push(Located::new(Token::Text(input), line));
     }
     Ok(tokens)
 }
@@ -274,15 +297,9 @@ fn regions<'a>(
                 break;
             }
         }
-        out.push(Located {
-            kind: Token::InferredRevision,
-            line: tokens[start].line,
-        });
+        out.push(Located::new(Token::InferredRevision, tokens[start].line));
         out.extend_from_slice(&tokens[start..i]);
-        out.push(Located {
-            kind: Token::Tag("endrevision"),
-            line: tokens[i - 1].line,
-        });
+        out.push(Located::new(Token::Tag("endrevision"), tokens[i - 1].line));
     }
     Ok(out)
 }
@@ -457,8 +474,11 @@ pub(crate) fn compile_rules(
                 _ => None,
             })
             .collect();
-        let parent_tokens =
+        let mut parent_tokens =
             regions(parent_tokens, env.rules).map_err(|e| format!("{parent}: {e}"))?;
+        for token in &mut parent_tokens {
+            token.file = Some(parent);
+        }
         let mut blocks = HashMap::new();
         let mut pos = start + 1;
         while pos < tokens.len() {
@@ -553,7 +573,7 @@ fn emit(
     let mut pending = String::new();
     let mut i = 0;
     while i < tokens.len() {
-        let line = tokens[i].line;
+        let at = tokens[i];
         match tokens[i].kind {
             Token::Scope => {
                 emit_value(code, &mut pending, Emission::Boundary);
@@ -577,7 +597,7 @@ fn emit(
                 let (op, arg) = parts(t);
                 let inside_loop = in_loop || stack.contains(&"endfor");
                 if depth >= 32 && matches!(op, "include" | "block") {
-                    return Err(format!("line {line}: include depth exceeds 32"));
+                    return Err(format!("{at}: include depth exceeds 32"));
                 }
                 match op {
                     "block" => {
@@ -597,12 +617,12 @@ fn emit(
                     "include" => {
                         let src = filename(arg)
                             .and_then(&env.load)
-                            .map_err(|e| format!("line {line}: {e}"))?;
+                            .map_err(|e| format!("{at}: {e}"))?;
                         code.push_str("{\n");
                         emit(
                             &lex(&src)
                                 .and_then(|tokens| regions(tokens, env.rules))
-                                .map_err(|e| format!("{arg}: {e}"))?,
+                                .map_err(|e| at.within(arg, &e))?,
                             &HashMap::new(),
                             env,
                             adapt,
@@ -610,13 +630,13 @@ fn emit(
                             code,
                             (depth + 1, inside_loop),
                         )
-                        .map_err(|e| format!("{arg}: {e}"))?;
+                        .map_err(|e| at.within(arg, &e))?;
                         code.push_str("}\n");
                     }
                     "revision" if arg.is_empty() => {
                         if inside_loop {
                             return Err(format!(
-                                "line {line}: revision inside a for loop would reuse the first iteration"
+                                "{at}: revision inside a for loop would reuse the first iteration"
                             ));
                         }
                         stack.push("endrevision");
@@ -663,7 +683,7 @@ fn emit(
                     "for" => {
                         let (pat, expr) = arg
                             .split_once(" in ")
-                            .ok_or_else(|| format!("line {line}: expected for PAT in EXPR"))?;
+                            .ok_or_else(|| format!("{at}: expected for PAT in EXPR"))?;
                         stack.push("endfor");
                         loops.push((code.len(), pat, adapt(op, expr)));
                     }
@@ -699,7 +719,7 @@ fn emit(
                         stack.pop();
                         code.push_str("}\n");
                     }
-                    _ => return Err(format!("line {line}: unsupported or mismatched tag: {t}")),
+                    _ => return Err(format!("{at}: unsupported or mismatched tag: {t}")),
                 }
             }
         }
@@ -707,10 +727,7 @@ fn emit(
     }
     emit_value(code, &mut pending, Emission::Boundary);
     if let Some(end) = stack.pop() {
-        return Err(format!(
-            "line {}: missing {end}",
-            tokens.last().unwrap().line
-        ));
+        return Err(format!("{}: missing {end}", tokens.last().unwrap()));
     }
     Ok(())
 }
