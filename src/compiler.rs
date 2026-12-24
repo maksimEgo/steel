@@ -329,7 +329,7 @@ pub fn compile_optimized(
 ) -> Result<String> {
     compile_rules(
         source,
-        (load, None),
+        Env { load, rules: None },
         adapt,
         |expr| select(expr).then_some(false),
         constant,
@@ -338,9 +338,15 @@ pub fn compile_optimized(
     )
 }
 
+/// Template sources and the build rules shared by a page, its parent and includes.
+pub(crate) struct Env<'a, F> {
+    pub load: F,
+    pub rules: Option<&'a crate::Helpers>,
+}
+
 pub(crate) fn compile_rules(
     source: &str,
-    load: (impl Fn(&str) -> Result<String>, Option<&crate::Helpers>),
+    env: Env<impl Fn(&str) -> Result<String>>,
     adapt: impl Fn(&str) -> String,
     select: impl Fn(&str) -> Option<bool>,
     constant: impl Fn(&str) -> Option<String>,
@@ -429,7 +435,7 @@ pub(crate) fn compile_rules(
             }
         }
     };
-    let tokens = regions(lex(source)?, load.1)?;
+    let tokens = regions(lex(source)?, env.rules)?;
     let mut code = String::new();
     let first = tokens
         .iter()
@@ -440,7 +446,7 @@ pub(crate) fn compile_rules(
     {
         let line = tokens[start].line;
         let base = filename(parent)
-            .and_then(&load.0)
+            .and_then(&env.load)
             .map_err(|e| format!("line {line}: {e}"))?;
         let parent_tokens = lex(&base).map_err(|e| format!("{parent}: {e}"))?;
         // A block in a specialized-away branch is still a valid override.
@@ -451,7 +457,8 @@ pub(crate) fn compile_rules(
                 _ => None,
             })
             .collect();
-        let parent_tokens = regions(parent_tokens, load.1).map_err(|e| format!("{parent}: {e}"))?;
+        let parent_tokens =
+            regions(parent_tokens, env.rules).map_err(|e| format!("{parent}: {e}"))?;
         let mut blocks = HashMap::new();
         let mut pos = start + 1;
         while pos < tokens.len() {
@@ -475,7 +482,7 @@ pub(crate) fn compile_rules(
         emit(
             &parent_tokens,
             &blocks,
-            &load,
+            &env,
             &adapt_tag,
             &mut emit_value,
             &mut code,
@@ -485,7 +492,7 @@ pub(crate) fn compile_rules(
         emit(
             &tokens,
             &HashMap::new(),
-            &load,
+            &env,
             &adapt_tag,
             &mut emit_value,
             &mut code,
@@ -535,7 +542,7 @@ enum Emission<'a> {
 fn emit(
     tokens: &[Located],
     blocks: &HashMap<&str, &[Located]>,
-    load: &(impl Fn(&str) -> Result<String>, Option<&crate::Helpers>),
+    env: &Env<impl Fn(&str) -> Result<String>>,
     adapt: &impl Fn(&str, &str) -> String,
     emit_value: &mut impl FnMut(&mut String, &mut String, Emission),
     code: &mut String,
@@ -579,7 +586,7 @@ fn emit(
                         emit(
                             body,
                             &HashMap::new(),
-                            load,
+                            env,
                             adapt,
                             emit_value,
                             code,
@@ -589,15 +596,15 @@ fn emit(
                     }
                     "include" => {
                         let src = filename(arg)
-                            .and_then(&load.0)
+                            .and_then(&env.load)
                             .map_err(|e| format!("line {line}: {e}"))?;
                         code.push_str("{\n");
                         emit(
                             &lex(&src)
-                                .and_then(|tokens| regions(tokens, load.1))
+                                .and_then(|tokens| regions(tokens, env.rules))
                                 .map_err(|e| format!("{arg}: {e}"))?,
                             &HashMap::new(),
-                            load,
+                            env,
                             adapt,
                             emit_value,
                             code,

@@ -110,7 +110,10 @@ impl Helpers {
     ) -> Result<String, String> {
         crate::compiler::compile_rules(
             source,
-            (load, Some(self)),
+            crate::compiler::Env {
+                load,
+                rules: Some(self),
+            },
             &adapt,
             |expr| {
                 self.literal_call(expr)
