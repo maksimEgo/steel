@@ -1,0 +1,11 @@
+error: Template requires a named struct
+ --> tests/ui/unsupported_input.rs:5:6
+  |
+5 | enum Page {
+  |      ^^^^
+
+error: expected path, source, dir or segmented
+  --> tests/ui/unsupported_input.rs:10:29
+   |
+10 | #[template(source = "text", mode = "html")]
+   |                             ^^^^

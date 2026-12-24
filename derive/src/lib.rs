@@ -29,6 +29,14 @@ pub fn derive_async_template(input: TokenStream) -> TokenStream {
         .into()
 }
 
+// Check fragments one at a time while their location is still known. The
+// spans of a whole parsed block all point at the derive attribute.
+fn check(rust: &str) -> Result<(), String> {
+    syn::parse_str::<syn::Expr>(rust)
+        .map(drop)
+        .map_err(|e| e.to_string())
+}
+
 fn expand(input: &DeriveInput, asynchronous: bool) -> syn::Result<proc_macro2::TokenStream> {
     let name = &input.ident;
     let fail = |msg: &str| Error::new_spanned(name, msg);
@@ -86,13 +94,6 @@ fn expand(input: &DeriveInput, asynchronous: bool) -> syn::Result<proc_macro2::T
                 "set exactly one of #[template(path = \"...\")] or #[template(source = \"...\")]",
             ));
         }
-    };
-    // Check fragments one at a time while their location is still known. The
-    // spans of a whole parsed block all point at the derive attribute.
-    let check = |rust: &str| {
-        syn::parse_str::<syn::Expr>(rust)
-            .map(drop)
-            .map_err(|e| e.to_string())
     };
     let block = steel_template::compile_checked(&text, load, check)
         .map_err(|e| fail(&format!("{entry}{e}")))?;
@@ -241,6 +242,8 @@ mod tests {
             "{{ foo( }}",
             "{{ a b }}",
             "{{ }}",
+            "{{ x // y }}",
+            "{{ x; y }}",
             "{{ \"open }}",
             "{% let x %}{% let = 1 %}",
             "{% if a b %}{% endif %}",
@@ -280,6 +283,80 @@ mod tests {
                 panic!("{source}: {error}");
             }
         }
+    }
+
+    // Combine syntax fragments at random. The compiler must never panic, and
+    // everything it accepts must be one complete Rust expression.
+    #[test]
+    fn random_templates_fail_cleanly_or_generate_valid_rust() {
+        const PARTS: &[&str] = &[
+            "text",
+            " ",
+            "\n",
+            "Ж",
+            "{",
+            "}",
+            "{{",
+            "}}",
+            "{%",
+            "%}",
+            "{#",
+            "#}",
+            "-",
+            "|safe",
+            "{{ x }}",
+            "{{- x | safe -}}",
+            "{{ x // y }}",
+            "{{ x; y }}",
+            "{# c -#}",
+            "{#-#}",
+            "{% raw %}",
+            "{%- endraw -%}",
+            "{% if a %}",
+            "{% if let Some(b) = a -%}",
+            "{% else %}",
+            "{% else if b %}",
+            "{% endif %}",
+            "{% for x in y %}",
+            "{{ _index }}",
+            "{% endfor %}",
+            "{% match x %}",
+            "{% when 1 %}",
+            "{% when _ %}",
+            "{% endmatch %}",
+            "{% let a = 1 %}",
+            "{% block a %}",
+            "{% endblock a %}",
+            "{% endblock %}",
+            "{% extends \"a\" %}",
+            "{% include \"a\" %}",
+            "{% include \"b\" %}",
+            "{% revision %}",
+            "{% endrevision %}",
+        ];
+        let load = |name: &str| match name {
+            "a" => Ok("<{% block a %}{{ x }}{% endblock %}>".to_owned()),
+            _ => Err("missing".to_owned()),
+        };
+        // A fixed xorshift seed keeps failures reproducible.
+        let mut seed = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut next = |limit: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 32) as usize % limit
+        };
+        let mut accepted = 0;
+        for _ in 0..50_000 {
+            let source: String = (0..=next(7)).map(|_| PARTS[next(PARTS.len())]).collect();
+            if let Ok(code) = steel_template::compile_checked(&source, load, check) {
+                accepted += 1;
+                if let Err(error) = syn::parse_str::<syn::Expr>(&code) {
+                    panic!("{source:?}: {error}\n{code}");
+                }
+            }
+        }
+        assert!(accepted > 5_000, "only {accepted} templates were accepted");
     }
 
     #[test]

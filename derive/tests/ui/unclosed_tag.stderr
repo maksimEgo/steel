@@ -1,0 +1,5 @@
+error: line 2: missing endfor
+ --> tests/ui/unclosed_tag.rs:7:8
+  |
+7 | struct Page {}
+  |        ^^^^
