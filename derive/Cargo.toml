@@ -14,7 +14,7 @@ proc-macro = true
 steel-template = { version = "0.14", path = ".." }
 proc-macro2 = "1"
 quote = "1"
-syn = "2"
+syn = { version = "2", features = ["full"] }
 
 [lints.rust]
 unsafe_code = "forbid"
