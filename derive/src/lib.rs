@@ -79,7 +79,14 @@ fn expand(input: &DeriveInput, asynchronous: bool) -> syn::Result<proc_macro2::T
             ));
         }
     };
-    let block = steel_template::compile(&text, load, str::to_owned)
+    // Check fragments one at a time while their location is still known. The
+    // spans of a whole parsed block all point at the derive attribute.
+    let check = |rust: &str| {
+        syn::parse_str::<syn::Expr>(rust)
+            .map(drop)
+            .map_err(|e| e.to_string())
+    };
+    let block = steel_template::compile_checked(&text, load, check)
         .map_err(|e| fail(&format!("{entry}{e}")))?;
     let body = block
         .parse::<proc_macro2::TokenStream>()
@@ -217,6 +224,53 @@ mod tests {
             let input = syn::parse_str::<DeriveInput>(&input).unwrap();
             let error = expand(&input, false).unwrap_err().to_string();
             assert!(error.contains(expected), "{path}: {error}");
+        }
+    }
+
+    #[test]
+    fn invalid_expressions_report_their_line() {
+        for fragment in [
+            "{{ foo( }}",
+            "{{ a b }}",
+            "{{ }}",
+            "{{ \"open }}",
+            "{% let x %}{% let = 1 %}",
+            "{% if a b %}{% endif %}",
+            "{% if a %}{% else if %}{% endif %}",
+            "{% for in x in y %}{% endfor %}",
+            "{% for x in y z %}{% endfor %}",
+            "{% match a b %}{% when _ %}{% endmatch %}",
+            "{% match a %}{% when Some( %}{% endmatch %}",
+        ] {
+            let source = format!("first\n\n{fragment}");
+            let input: DeriveInput = syn::parse_quote!(
+                #[template(source = #source)]
+                struct Broken {}
+            );
+            let error = expand(&input, false).unwrap_err().to_string();
+            assert!(
+                error.starts_with("line 3: invalid Rust in `"),
+                "{fragment}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn valid_expressions_pass_the_syntax_check() {
+        for source in [
+            "{{ if a { 1 } else { 2 } }}{{ x.y().await }}{{ m!(\"{}\", a)|safe }}",
+            "{% if let Some(x) = &a && x.ok() %}{% else if !b %}{% else %}{% endif %}",
+            "{% let (a, mut b): (u8, _) = (1, 2) %}{% let Some(x) = y else { return Ok(()) } %}",
+            "{% for (i, x) in S { a: 1 } %}{{ x }}{% else %}{% endfor %}",
+            "{% match x %}{% when Some(1 | 2) if y %}{% when S { a, .. } %}{% when _ %}{% endmatch %}",
+        ] {
+            let input: DeriveInput = syn::parse_quote!(
+                #[template(source = #source)]
+                struct Valid {}
+            );
+            if let Err(error) = expand(&input, false) {
+                panic!("{source}: {error}");
+            }
         }
     }
 

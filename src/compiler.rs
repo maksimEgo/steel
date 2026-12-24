@@ -346,10 +346,38 @@ pub fn compile_optimized(
 ) -> Result<String> {
     compile_rules(
         source,
-        Env { load, rules: None },
+        Env {
+            load,
+            rules: None,
+            check: &|_| Ok(()),
+        },
         adapt,
         |expr| select(expr).then_some(false),
         constant,
+        |_| None,
+        |_| None,
+    )
+}
+
+/// Used by the derive macro. Compile plain Rust templates and pass every
+/// fragment to `check` as one complete Rust expression, so that syntax errors
+/// are reported with the template file and line.
+#[doc(hidden)]
+pub fn compile_checked(
+    source: &str,
+    load: impl Fn(&str) -> Result<String>,
+    check: impl Fn(&str) -> Result<()>,
+) -> Result<String> {
+    compile_rules(
+        source,
+        Env {
+            load,
+            rules: None,
+            check: &check,
+        },
+        str::to_owned,
+        |_| None,
+        |_| None,
         |_| None,
         |_| None,
     )
@@ -359,6 +387,7 @@ pub fn compile_optimized(
 pub(crate) struct Env<'a, F> {
     pub load: F,
     pub rules: Option<&'a crate::Helpers>,
+    pub check: &'a dyn Fn(&str) -> Result<()>,
 }
 
 pub(crate) fn compile_rules(
@@ -568,6 +597,9 @@ fn emit(
     code: &mut String,
     (depth, in_loop): (usize, bool),
 ) -> Result<()> {
+    let check = |at: Located, source: &str, rust: &str| {
+        (env.check)(rust).map_err(|e| format!("{at}: invalid Rust in `{source}`: {e}"))
+    };
     let mut stack = Vec::new();
     let mut loops = Vec::new();
     let mut pending = String::new();
@@ -590,6 +622,7 @@ fn emit(
                     Some(expr) => (expr.trim(), true),
                     None => (v, false),
                 };
+                check(at, v, expr)?;
                 emit_value(code, &mut pending, Emission::Value(expr, raw));
             }
             Token::Tag(t) => {
@@ -647,6 +680,7 @@ fn emit(
                         code.push_str("Ok(()) })?;\n");
                     }
                     "match" => {
+                        check(at, t, &format!("match {arg} {{}}"))?;
                         writeln!(code, "match {} {{", adapt(op, arg)).unwrap();
                         stack.push("when");
                         while matches!(tokens.get(i+1).map(|t| t.kind), Some(Token::Text(t)) if t.trim().is_empty())
@@ -659,13 +693,16 @@ fn emit(
                             code.push_str("},\n");
                         }
                         *stack.last_mut().unwrap() = "endmatch";
-                        writeln!(code, "{} => {{", arg.replace(" with {", " {")).unwrap();
+                        let arm = arg.replace(" with {", " {");
+                        check(at, t, &format!("match () {{ {arm} => {{}} }}"))?;
+                        writeln!(code, "{arm} => {{").unwrap();
                     }
                     "endmatch" if stack.last() == Some(&"endmatch") => {
                         stack.pop();
                         code.push_str("} }\n");
                     }
                     "if" => {
+                        check(at, t, &format!("if {arg} {{}}"))?;
                         stack.push("endif");
                         writeln!(code, "if {} {{", adapt(op, arg)).unwrap();
                     }
@@ -677,13 +714,18 @@ fn emit(
                         if stack.last() == Some(&"endif")
                             && (arg.is_empty() || parts(arg).0 == "if") =>
                     {
+                        check(at, t, &format!("if true {{}} else {arg} {{}}"))?;
                         writeln!(code, "}} else {} {{", adapt(op, arg)).unwrap();
                     }
-                    "let" => writeln!(code, "let {};", adapt(op, arg)).unwrap(),
+                    "let" => {
+                        check(at, t, &format!("{{ let {arg}; }}"))?;
+                        writeln!(code, "let {};", adapt(op, arg)).unwrap();
+                    }
                     "for" => {
                         let (pat, expr) = arg
                             .split_once(" in ")
                             .ok_or_else(|| format!("{at}: expected for PAT in EXPR"))?;
+                        check(at, t, &format!("for {pat} in ({expr}) {{}}"))?;
                         stack.push("endfor");
                         loops.push((code.len(), pat, adapt(op, expr)));
                     }

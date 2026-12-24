@@ -7,6 +7,8 @@ mod cache;
 mod compiler;
 mod helpers;
 pub use cache::{CapacityHint, FlagCache, Flags, Memo, SnapshotCache};
+#[doc(hidden)]
+pub use compiler::compile_checked;
 pub use compiler::{build, compile, compile_cached, compile_optimized, split_layout};
 pub use helpers::Helpers;
 use std::fmt::{self, Write};

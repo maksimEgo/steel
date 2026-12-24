@@ -113,6 +113,7 @@ impl Helpers {
             crate::compiler::Env {
                 load,
                 rules: Some(self),
+                check: &|_| Ok(()),
             },
             &adapt,
             |expr| {
