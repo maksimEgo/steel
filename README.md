@@ -111,7 +111,7 @@ runs in source order.
 ## Syntax
 
 - `{{ value }}` formats Display values with HTML escaping.
-- `{{ markup|safe }}` outputs trusted markup verbatim.
+- `{{ markup|safe }}` outputs trusted markup verbatim. Spaces around `|` are allowed.
 - `{% let name = expression %}`, `{% if condition %}`, `{% else if condition %}`,
   `{% else %}`, `{% endif %}` use Rust syntax.
 - `{% for item in &items %}{{ _index }} {{ item }}{% endfor %}` exposes a
@@ -119,6 +119,7 @@ runs in source order.
   In a derive template, use `in items` for an already borrowed field.
 - `{% match item %}{% when Some(x) %}{{ x }}{% when None %}empty{% endmatch %}`
   emits a Rust match. The compiler checks pattern types and exhaustiveness.
+  Only whitespace and comments can precede the first `when`.
 - `{% include "row.html" %}` expands an include in a nested scope.
 - A leading `{% extends "base.html" %}` overrides named
   `{% block name %}...{% endblock %}` sections in one parent. Leading
@@ -126,7 +127,10 @@ runs in source order.
   declared in that parent. An optional closing name (`{% endblock name %}`)
   must match the opening name. Spaces, tabs and newlines can separate a
   tag keyword from its argument.
-- `{# comments #}` disappear. A closing `-#}` trims following whitespace.
+- `{# comments #}` disappear.
+- A dash inside a delimiter trims all whitespace on that side, including
+  newlines. `{{- value -}}`, `{%- if ok -%}` and `{#- note -#}` trim both sides.
+  Write `{{ -value }}` with a space for a unary minus.
 - `{% raw %}...{% endraw %}` copies text literally up to the first
   `endraw` tag. Wrap minified CSS or scripts containing template delimiters
   in a raw block. Otherwise `{#` starts a comment even inside a style tag
@@ -146,10 +150,11 @@ can execute arbitrary code. Escaping covers HTML text and quoted ordinary
 attributes. URLs, scripts, styles and event handlers need context-specific
 handling. Only use safe for already trusted HTML.
 
-Steel supports one inheritance level, no nested blocks, a maximum
-expansion depth of 32 and right trimming for comments. Closing delimiters
-inside Rust string literals are unsupported. Rust reports expression errors
-in the generated file. Names `out`, `_index`, `__index`, `steel_revision`
+Steel supports one inheritance level, no nested blocks and a maximum
+expansion depth of 32. Closing delimiters inside Rust string literals are
+unsupported. The derive macro reports syntax errors with the template file and
+line. Rust reports unknown names and type errors at the derive attribute, or
+in the generated file when using a build script. Names `out`, `_index`, `__index`, `steel_revision`
 and names starting with `__steel_` or `__STEEL_` are reserved.
 
 ## Run the workspace
