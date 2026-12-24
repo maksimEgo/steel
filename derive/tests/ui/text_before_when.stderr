@@ -1,0 +1,5 @@
+error: line 1: expected a when tag directly after match state
+ --> tests/ui/text_before_when.rs:5:8
+  |
+5 | struct Page {
+  |        ^^^^

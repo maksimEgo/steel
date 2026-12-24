@@ -1,0 +1,5 @@
+error: line 2: invalid Rust in `user.name(`: cannot parse string into token stream
+ --> tests/ui/invalid_expression.rs:7:8
+  |
+7 | struct Page {}
+  |        ^^^^
