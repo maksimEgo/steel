@@ -9,8 +9,7 @@ pool and the number of requests in flight.
 
 ```toml
 [dependencies]
-steel-template = { git = "https://github.com/maksimEgo/steel.git", tag = "v0.15.0" }
-steel-template-derive = { git = "https://github.com/maksimEgo/steel.git", tag = "v0.15.0" }
+steel-template = { git = "https://github.com/maksimEgo/steel.git", tag = "v0.15.0", features = ["derive"] }
 steel-template-async = { git = "https://github.com/maksimEgo/steel.git", tag = "v0.15.0", features = ["axum"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
 ```
@@ -18,7 +17,7 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
 ## Awaiting values in templates
 
 ```rust
-use steel_template_derive::AsyncTemplate;
+use steel_template::AsyncTemplate;
 use steel_template_async::parallel;
 
 #[derive(AsyncTemplate)]
@@ -190,7 +189,7 @@ Use this adapter for a completed page with large static or shared fragments.
 ```rust
 # #[cfg(feature="axum")]
 # fn main() -> std::fmt::Result {
-use steel_template_derive::Template;
+use steel_template::Template;
 use steel_template_async::segmented_html;
 
 #[derive(Template)]

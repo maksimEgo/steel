@@ -9,6 +9,10 @@ description = "Build-time HTML compiler for trusted Rust templates"
 
 [dependencies]
 steel-template-compiler = { path = "compiler", version = "0.15" }
+steel-template-derive = { path = "derive", version = "0.15", optional = true }
+
+[features]
+derive = ["dep:steel-template-derive"]
 
 [lints.rust]
 unsafe_code = "forbid"

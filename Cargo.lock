@@ -429,6 +429,7 @@ name = "steel-demo"
 version = "0.1.0"
 dependencies = [
  "steel-template",
+ "steel-template-compiler",
 ]
 
 [[package]]
@@ -436,6 +437,7 @@ name = "steel-template"
 version = "0.15.0"
 dependencies = [
  "steel-template-compiler",
+ "steel-template-derive",
 ]
 
 [[package]]
@@ -446,7 +448,6 @@ dependencies = [
  "flate2",
  "futures-util",
  "steel-template",
- "steel-template-derive",
  "tokio",
  "tower",
  "tower-http",

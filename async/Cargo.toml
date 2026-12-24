@@ -21,7 +21,7 @@ axum = { version = "0.8", default-features = false, optional = true }
 flate2 = "1"
 tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.6", features = ["compression-gzip"] }
-steel-template-derive = { path = "../derive" }
+steel-template = { path = "..", features = ["derive"] }
 tokio = { version = "1", features = ["test-util", "rt-multi-thread", "net"] }
 axum = { version = "0.8", default-features = false, features = ["http1","tokio"] }
 

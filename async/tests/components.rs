@@ -1,7 +1,7 @@
 use futures_util::{FutureExt, StreamExt};
 use std::{future::pending, num::NonZeroUsize, time::Duration};
+use steel_template::AsyncTemplate;
 use steel_template_async::{Failure, Fragment, Page, deadline, parallel};
-use steel_template_derive::AsyncTemplate;
 use tokio::sync::oneshot;
 
 #[derive(AsyncTemplate)]

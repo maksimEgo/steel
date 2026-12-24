@@ -1,17 +1,18 @@
 use std::{env, fs, path::Path};
 
 fn main() -> Result<(), String> {
-    steel_template::build("templates", "page.html", "page.rs")?;
+    steel_template_compiler::build("templates", "page.html", "page.rs")?;
     let source = include_str!("templates/list.html");
     let dir = env::var_os("OUT_DIR").unwrap();
     let dir = Path::new(&dir);
-    let (head, body) = steel_template::split_layout(include_str!("templates/base.html"), "<main>")?;
+    let (head, body) =
+        steel_template_compiler::split_layout(include_str!("templates/base.html"), "<main>")?;
     // Only the second section declares the body block.
     for (name, parent, child) in [
         ("first.rs", head, r#"{% extends "base.html" %}"#),
         ("rest.rs", body, include_str!("templates/page.html")),
     ] {
-        let code = steel_template::compile(
+        let code = steel_template_compiler::compile(
             child,
             |name| match name {
                 "base.html" => Ok(parent.to_owned()),
@@ -23,7 +24,7 @@ fn main() -> Result<(), String> {
         fs::write(dir.join(name), code).map_err(|e| e.to_string())?;
     }
     for (name, guest) in [("guest.rs", true), ("member.rs", false)] {
-        let code = steel_template::Helpers::default()
+        let code = steel_template_compiler::Helpers::default()
             .specialize("guest", guest)
             .compile(
                 r#"{% if guest %}{% let label = "guest" %}{{ label }}{% else %}{{ user }}{% endif %}/{{ label }}"#,
@@ -32,7 +33,7 @@ fn main() -> Result<(), String> {
             )?;
         fs::write(dir.join(name), code).map_err(|e| e.to_string())?;
     }
-    let mut rules = steel_template::Helpers::default();
+    let mut rules = steel_template_compiler::Helpers::default();
     rules
         .cache("label")
         .list("nav", "String")
@@ -55,15 +56,16 @@ fn main() -> Result<(), String> {
         };
         let code = rules.compile(input, load, str::to_owned)?;
         fs::write(dir.join(name), code).map_err(|e| e.to_string())?;
-        let plain = steel_template::compile(input, load, str::to_owned)?;
+        let plain = steel_template_compiler::compile(input, load, str::to_owned)?;
         fs::write(dir.join(format!("plain_{name}")), plain).map_err(|e| e.to_string())?;
     }
     let plain_region = include_str!("templates/region.html")
         .replace("{% revision %}", "")
         .replace("{% endrevision %}", "");
-    let plain_region = steel_template::compile(&plain_region, |_| unreachable!(), str::to_owned)?;
+    let plain_region =
+        steel_template_compiler::compile(&plain_region, |_| unreachable!(), str::to_owned)?;
     fs::write(dir.join("plain_region.rs"), plain_region).map_err(|e| e.to_string())?;
-    let region = steel_template::compile(
+    let region = steel_template_compiler::compile(
         include_str!("templates/region.html"),
         |_| unreachable!(),
         str::to_owned,
@@ -77,9 +79,9 @@ fn main() -> Result<(), String> {
         r#"<h1>{{ label("a") }} - {{ label("b")|safe }}</h1>{{ user }}{% if visible %}{{ label("a") }}{% endif %}"#,
         |_| unreachable!(), str::to_owned)?;
     fs::write(dir.join("groups.rs"), grouped).map_err(|e| e.to_string())?;
-    let plain = steel_template::compile(source, |_| unreachable!(), str::to_owned)?;
+    let plain = steel_template_compiler::compile(source, |_| unreachable!(), str::to_owned)?;
     fs::write(dir.join("plain.rs"), plain).map_err(|e| e.to_string())?;
-    let code = steel_template::compile_cached(
+    let code = steel_template_compiler::compile_cached(
         source,
         |_| unreachable!(),
         str::to_owned,

@@ -9,7 +9,7 @@ publish = false
 steel-template = { path = ".." }
 
 [build-dependencies]
-steel-template = { path = ".." }
+steel-template-compiler = { path = "../compiler" }
 
 [[bench]]
 name = "fragments"
