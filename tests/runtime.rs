@@ -320,3 +320,23 @@ fn entities_and_unicode() {
     escape(&mut out, "Привет 👋<&>\"'").unwrap();
     assert_eq!(out, "prefix:Привет 👋&lt;&amp;&gt;&quot;&#039;");
 }
+
+#[test]
+fn cow_strings_match_str() {
+    use std::borrow::Cow;
+    for text in [
+        "",
+        "a",
+        "Ж & <b>",
+        "long text without entities, then \"quotes\"",
+    ] {
+        for cow in [Cow::Borrowed(text), Cow::Owned(text.to_owned())] {
+            let mut escaped = String::new();
+            Value(&cow).render::<false>(&mut escaped).unwrap();
+            assert_eq!(escaped, reference(text));
+            let mut raw = String::new();
+            Value(&&cow).render::<true>(&mut raw).unwrap();
+            assert_eq!(raw, text);
+        }
+    }
+}
