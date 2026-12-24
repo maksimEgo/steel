@@ -174,6 +174,13 @@ impl Direct for String {
     }
 }
 
+impl Direct for std::borrow::Cow<'_, str> {
+    #[inline]
+    fn append<const RAW: bool>(&self, out: &mut String) {
+        str::append::<RAW>(self, out);
+    }
+}
+
 impl Direct for bool {
     #[inline]
     fn append<const RAW: bool>(&self, out: &mut String) {
