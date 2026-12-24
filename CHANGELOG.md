@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.17.0] - 2026-12-24
+
+### Changed
+
+- `PublicFragment` pauses new loads for one second after a failure, including a
+  timeout or a panic in the loader. The next call used to retry at once, which
+  kept a failing source under constant load. During the pause callers get the
+  stale value if there is one, otherwise the last error immediately.
+  **To keep the previous behavior**, add `.retry_after(Duration::ZERO)`.
+
+### Added
+
+- `PublicFragment::retry_after` sets the pause. `invalidate` ends it early.
+
 ## [0.16.1] - 2026-12-24
 
 ### Performance
@@ -92,6 +106,7 @@ Install the core and derive crates from the same Git tag. See the
 [quick start](https://github.com/maksimEgo/steel/blob/v0.14.0/README.md#quick-start)
 and [async examples](https://github.com/maksimEgo/steel/blob/v0.14.0/async/README.md).
 
+[0.17.0]: https://github.com/maksimEgo/steel/releases/tag/v0.17.0
 [0.16.1]: https://github.com/maksimEgo/steel/releases/tag/v0.16.1
 [0.16.0]: https://github.com/maksimEgo/steel/releases/tag/v0.16.0
 [0.15.0]: https://github.com/maksimEgo/steel/releases/tag/v0.15.0
