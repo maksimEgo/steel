@@ -645,7 +645,8 @@ fn emit(
             Token::Text(t) => pending.push_str(t),
             Token::Value(v) => {
                 let (expr, raw) = safe_filter(v);
-                check(at, v, expr)?;
+                // The trailing comma exposes line comments and extra statements.
+                check(at, v, &format!("match () {{ _ => {expr}, }}"))?;
                 emit_value(code, &mut pending, Emission::Value(expr, raw));
             }
             Token::Tag(t) => {
