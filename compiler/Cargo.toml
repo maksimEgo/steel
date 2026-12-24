@@ -1,0 +1,14 @@
+[package]
+name = "steel-template-compiler"
+version = "0.15.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/maksimEgo/steel"
+rust-version = "1.88"
+description = "Template compiler of Steel Template, for build scripts and the derive macro"
+
+[dev-dependencies]
+steel-template = { path = ".." }
+
+[lints.rust]
+unsafe_code = "forbid"

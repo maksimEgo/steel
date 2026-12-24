@@ -1,5 +1,5 @@
 use std::fmt;
-use steel_template::{Render, Value, escape_str};
+use steel_template::{Render, Value, escape, escape_str, inline};
 
 fn reference(input: &str) -> String {
     let mut s = String::new();
@@ -256,7 +256,6 @@ fn short_and_sparse_escape_boundaries() {
 
 #[test]
 fn decimal_prefix_and_zero_padded_suffix() {
-    use steel_template::inline;
     let mut out = String::new();
     for prefix in 1..=10_000_i64 {
         for suffix in [0, 1, 10, 99, 100, 1001, 9999] {
@@ -269,4 +268,55 @@ fn decimal_prefix_and_zero_padded_suffix() {
             assert_eq!(out, format!("{n}-{n}"));
         }
     }
+}
+
+#[test]
+fn non_displayable_output_errors_propagate() {
+    struct Fallible;
+    impl std::fmt::Display for Fallible {
+        fn fmt(&self, _: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            Err(std::fmt::Error)
+        }
+    }
+    assert!(escape(&mut String::new(), &Fallible).is_err());
+}
+
+#[test]
+fn grouped_preserves_sign_and_full_range() {
+    for (n, expected) in [
+        (0, "0"),
+        (-99, "-99"),
+        (1000, "1 000"),
+        (1234567, "1 234 567"),
+        (i64::MAX, "9 223 372 036 854 775 807"),
+        (i64::MIN, "-9 223 372 036 854 775 808"),
+    ] {
+        let mut out = String::new();
+        Value(&inline(|w| w.grouped(n)))
+            .render::<false>(&mut out)
+            .unwrap();
+        assert_eq!(out, expected);
+    }
+}
+
+#[test]
+fn variants_respect_escaping_and_leave_misses_untouched() {
+    let value = inline(|w| {
+        assert!(!w.variant(&[], 0));
+        assert!(!w.variant(&["unused"], usize::MAX));
+        assert!(w.variant(&["a", "<b>★</b>"], 1));
+    });
+    let mut out = String::new();
+    Value(&value).render::<false>(&mut out).unwrap();
+    assert_eq!(out, "&lt;b&gt;★&lt;/b&gt;");
+    out.clear();
+    Value(&value).render::<true>(&mut out).unwrap();
+    assert_eq!(out, "<b>★</b>");
+}
+
+#[test]
+fn entities_and_unicode() {
+    let mut out = String::from("prefix:");
+    escape(&mut out, "Привет 👋<&>\"'").unwrap();
+    assert_eq!(out, "prefix:Привет 👋&lt;&amp;&gt;&quot;&#039;");
 }

@@ -434,6 +434,9 @@ dependencies = [
 [[package]]
 name = "steel-template"
 version = "0.15.0"
+dependencies = [
+ "steel-template-compiler",
+]
 
 [[package]]
 name = "steel-template-async"
@@ -450,12 +453,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "steel-template-compiler"
+version = "0.15.0"
+dependencies = [
+ "steel-template",
+]
+
+[[package]]
 name = "steel-template-derive"
 version = "0.15.0"
 dependencies = [
  "proc-macro2",
  "quote",
  "steel-template",
+ "steel-template-compiler",
  "syn 2.0.119",
  "trybuild",
 ]

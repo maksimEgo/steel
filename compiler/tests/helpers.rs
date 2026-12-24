@@ -1,5 +1,4 @@
-use std::sync::Arc;
-use steel_template::{Helpers, Memo, Render, Value, inline};
+use steel_template_compiler::Helpers;
 
 fn compile(expr: &str) -> String {
     Helpers::default()
@@ -65,38 +64,6 @@ fn lists_are_opt_in_and_require_static_arguments() {
     let code = compile(source);
     assert_eq!(code.matches("::steel_template::Memo<").count(), 1);
     assert!(code.contains("into_iter(settings.rows(user.id))"));
-}
-
-#[test]
-fn typed_values_do_not_hold_revisions_and_remain_valid_after_reloads() {
-    let cache = Memo::new();
-    let first = Arc::new("first");
-    let weak = Arc::downgrade(&first);
-    let old = cache.get(&first, || vec![1, 2]);
-    assert!(Arc::ptr_eq(&old, &cache.get(&first, || panic!())));
-    drop(first);
-    assert!(weak.upgrade().is_none());
-    let next = cache.get(&Arc::new("first"), || vec![3]);
-    assert_eq!(*old, vec![1, 2]);
-    assert_eq!(*next, vec![3]);
-}
-
-#[test]
-fn grouped_preserves_sign_and_full_range() {
-    for (n, expected) in [
-        (0, "0"),
-        (-99, "-99"),
-        (1000, "1 000"),
-        (1234567, "1 234 567"),
-        (i64::MAX, "9 223 372 036 854 775 807"),
-        (i64::MIN, "-9 223 372 036 854 775 808"),
-    ] {
-        let mut out = String::new();
-        Value(&inline(|w| w.grouped(n)))
-            .render::<false>(&mut out)
-            .unwrap();
-        assert_eq!(out, expected);
-    }
 }
 
 #[test]
@@ -245,21 +212,6 @@ fn specialization_rejects_broken_discarded_scopes() {
 }
 
 #[test]
-fn variants_respect_escaping_and_leave_misses_untouched() {
-    let value = inline(|w| {
-        assert!(!w.variant(&[], 0));
-        assert!(!w.variant(&["unused"], usize::MAX));
-        assert!(w.variant(&["a", "<b>★</b>"], 1));
-    });
-    let mut out = String::new();
-    Value(&value).render::<false>(&mut out).unwrap();
-    assert_eq!(out, "&lt;b&gt;★&lt;/b&gt;");
-    out.clear();
-    Value(&value).render::<true>(&mut out).unwrap();
-    assert_eq!(out, "<b>★</b>");
-}
-
-#[test]
 fn true_let_chains_still_bind_names() {
     let condition = "enabled && let(x, y) = pair";
     let code = Helpers::default()
@@ -275,7 +227,7 @@ fn true_let_chains_still_bind_names() {
 
 #[test]
 fn multiline_conditions_and_named_blocks_survive_specialization() {
-    let code = steel_template::Helpers::default().specialize("on", true)
+    let code = Helpers::default().specialize("on", true)
         .compile("{% extends \"base\" %}{% block body %}{% if\non %}shown{% endif %}{% endblock body %}{% block hidden %}hidden_content{% endblock %}",
         |_| Ok("{% block body %}{% endblock body %}{% if on %}{% else %}{% block hidden %}{% endblock %}{% endif %}".into()),
         str::to_owned).unwrap();

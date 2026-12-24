@@ -95,7 +95,7 @@ fn expand(input: &DeriveInput, asynchronous: bool) -> syn::Result<proc_macro2::T
             ));
         }
     };
-    let block = steel_template::compile_checked(&text, load, check)
+    let block = steel_template_compiler::compile_checked(&text, load, check)
         .map_err(|e| fail(&format!("{entry}{e}")))?;
     let body = block
         .parse::<proc_macro2::TokenStream>()
@@ -349,7 +349,7 @@ mod tests {
         let mut accepted = 0;
         for _ in 0..50_000 {
             let source: String = (0..=next(7)).map(|_| PARTS[next(PARTS.len())]).collect();
-            if let Ok(code) = steel_template::compile_checked(&source, load, check) {
+            if let Ok(code) = steel_template_compiler::compile_checked(&source, load, check) {
                 accepted += 1;
                 if let Err(error) = syn::parse_str::<syn::Expr>(&code) {
                     panic!("{source:?}: {error}\n{code}");
