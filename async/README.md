@@ -104,8 +104,14 @@ async fn main() {
 
 Concurrent misses share one result or error. During the stale window the
 previous value returns immediately while a single task refreshes it.
-After expiry, readers wait for the refresh. Failures allow the next call
-to retry. Oversized results reach current callers without being cached.
+After expiry, readers wait for the refresh.
+
+A failed load, including a timeout or a panic, pauses new loads for one second.
+During the pause callers get the stale value if there is one, otherwise the
+last error immediately. Set another pause with `.retry_after(duration)` after
+`new`. Zero lets the next call retry at once. `invalidate` also ends the pause.
+
+Oversized results reach current callers without being cached.
 An invalidation detaches an in-flight refresh from future requests.
 Refreshes run on Tokio and survive a client disconnect until completion
 or their cooperative timeout. The cache has no distributed coordination.

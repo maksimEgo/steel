@@ -22,6 +22,7 @@ async fn cold_misses_share_results_and_errors() {
         cache.get(|| async { Err("b") })
     );
     assert!(Arc::ptr_eq(&a.unwrap_err(), &b.unwrap_err()));
+    advance(SECOND).await;
     assert!(
         cache
             .get(|| async { Ok(Fragment::text("retry")) })
@@ -69,6 +70,7 @@ async fn bounded_and_timeout_recover() {
         &*cache.get(pending).await.unwrap_err(),
         RefreshError::Failed(Failure::Timeout)
     ));
+    advance(SECOND).await;
     assert_eq!(
         cache
             .get(|| async { Ok(Fragment::text("ok")) })
@@ -96,4 +98,83 @@ async fn invalidation_prevents_old_publish() {
     release.send(()).unwrap();
     assert_eq!(old.await.unwrap().as_str(), "obsolete");
     assert_eq!(cache.get(pending).await.unwrap().as_str(), "current");
+}
+
+fn unexpected() -> std::future::Ready<Result<Fragment, &'static str>> {
+    panic!("loaded during the pause")
+}
+
+#[tokio::test(start_paused = true)]
+async fn failures_pause_loads_and_return_the_error_at_once() {
+    let cache = slot().retry_after(3 * SECOND);
+    let first = cache.get(|| async { Err("down") }).await.unwrap_err();
+    advance(3 * SECOND - Duration::from_millis(1)).await;
+    let again = cache.get(unexpected).now_or_never().unwrap().unwrap_err();
+    assert!(Arc::ptr_eq(&first, &again));
+    advance(Duration::from_millis(1)).await;
+    // The pause ends on time, and a second failure starts a new one.
+    let second = cache.get(|| async { Err("still down") }).await.unwrap_err();
+    assert!(matches!(
+        &*second,
+        RefreshError::Failed(Failure::Load("still down"))
+    ));
+    let again = cache.get(unexpected).now_or_never().unwrap().unwrap_err();
+    assert!(Arc::ptr_eq(&second, &again));
+    advance(3 * SECOND).await;
+    let html = cache.get(|| async { Ok(Fragment::text("up")) }).await;
+    assert_eq!(html.unwrap().as_str(), "up");
+}
+
+#[tokio::test(start_paused = true)]
+async fn stale_value_hides_the_error_until_it_expires() {
+    let cache = PublicFragment::new(SECOND, 2 * SECOND, SECOND, 8).retry_after(5 * SECOND);
+    let old = cache
+        .get(|| async { Ok(Fragment::text("old")) })
+        .await
+        .unwrap();
+    advance(SECOND).await;
+    let stale = cache.get(|| async { Err("down") }).await.unwrap();
+    assert!(Arc::ptr_eq(&old, &stale));
+    // Let the background refresh fail.
+    tokio::task::yield_now().await;
+    let stale = cache.get(unexpected).now_or_never().unwrap().unwrap();
+    assert!(Arc::ptr_eq(&old, &stale));
+    advance(2 * SECOND).await;
+    let error = cache.get(unexpected).now_or_never().unwrap().unwrap_err();
+    assert!(matches!(
+        &*error,
+        RefreshError::Failed(Failure::Load("down"))
+    ));
+}
+
+#[tokio::test(start_paused = true)]
+async fn panics_and_timeouts_pause_loads() {
+    let cache = slot();
+    let error = cache.get(unexpected).await.unwrap_err();
+    assert!(matches!(&*error, RefreshError::Cancelled));
+    let again = cache.get(pending).now_or_never().unwrap().unwrap_err();
+    assert!(Arc::ptr_eq(&error, &again));
+    advance(SECOND).await;
+    let error = cache.get(pending).await.unwrap_err();
+    assert!(matches!(&*error, RefreshError::Failed(Failure::Timeout)));
+    let again = cache.get(unexpected).now_or_never().unwrap().unwrap_err();
+    assert!(Arc::ptr_eq(&error, &again));
+}
+
+#[tokio::test(start_paused = true)]
+async fn invalidation_and_zero_pause_allow_an_immediate_retry() {
+    let cache = slot();
+    cache.get(|| async { Err("down") }).await.unwrap_err();
+    cache.invalidate();
+    cache
+        .get(|| async { Ok(Fragment::text("up")) })
+        .await
+        .unwrap();
+
+    let cache = slot().retry_after(Duration::ZERO);
+    cache.get(|| async { Err("down") }).await.unwrap_err();
+    cache
+        .get(|| async { Ok(Fragment::text("up")) })
+        .await
+        .unwrap();
 }
