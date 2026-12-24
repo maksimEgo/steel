@@ -1,6 +1,6 @@
 [package]
 name = "steel-template-derive"
-version = "0.15.0"
+version = "0.16.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/maksimEgo/steel"
@@ -11,7 +11,7 @@ description = "Optional derive macro for Steel Template"
 proc-macro = true
 
 [dependencies]
-steel-template-compiler = { path = "../compiler", version = "0.15" }
+steel-template-compiler = { path = "../compiler", version = "0.16" }
 proc-macro2 = "1"
 quote = "1"
 syn = { version = "2", features = ["full"] }

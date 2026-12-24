@@ -7,7 +7,7 @@ Steel compiles HTML templates into Rust at build time. Define a view as a Rust s
 then render it to a new string or append to a buffer you already own. Rust checks the
 expressions in your templates. Dynamic text is HTML-escaped by default.
 
-**Rust 1.88+** · **Edition 2024** · [**0.15.0**](CHANGELOG.md)
+**Rust 1.88+** · **Edition 2024** · [**0.16.0**](CHANGELOG.md)
 
 [Template syntax](#syntax) · [Compiler and runtime](docs/reference.md) ·
 [Async and Axum](async/README.md) · [Demo](demo/src/main.rs)
@@ -18,7 +18,7 @@ Create a binary crate with `cargo new hello-steel`. In its `Cargo.toml`, add thi
 under the existing `[dependencies]` heading.
 
 ```toml
-steel-template = { git = "https://github.com/maksimEgo/steel.git", tag = "v0.15.0", features = ["derive"] }
+steel-template = { git = "https://github.com/maksimEgo/steel.git", tag = "v0.16.0", features = ["derive"] }
 ```
 
 Commit your application's `Cargo.lock` to keep the resolved revision. For a local checkout
