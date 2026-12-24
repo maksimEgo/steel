@@ -458,7 +458,7 @@ pub(crate) fn compile_rules(
             if raw {
                 pending.push_str(&text);
             } else {
-                crate::escape_str(pending, &text);
+                crate::escape_constant(pending, &text);
             }
             return;
         }
@@ -809,7 +809,7 @@ fn emit(
 /// ```no_run
 /// // build.rs
 /// fn main() -> Result<(), String> {
-///     steel_template::build("templates", "page.html", "page.rs")
+///     steel_template_compiler::build("templates", "page.html", "page.rs")
 /// }
 /// ```
 pub fn build(root: impl AsRef<std::path::Path>, entry: &str, output: &str) -> Result<()> {

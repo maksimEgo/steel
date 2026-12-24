@@ -1,11 +1,4 @@
-use steel_template::{compile, escape};
-
-#[test]
-fn entities_and_unicode() {
-    let mut out = String::from("prefix:");
-    escape(&mut out, "Привет 👋<&>\"'").unwrap();
-    assert_eq!(out, "prefix:Привет 👋&lt;&amp;&gt;&quot;&#039;");
-}
+use steel_template_compiler::{build, compile, compile_optimized, split_layout};
 
 #[test]
 fn invalid_templates_fail_at_build_time() {
@@ -59,17 +52,6 @@ fn plain_html_is_emitted_as_a_literal() {
 }
 
 #[test]
-fn non_displayable_output_errors_propagate() {
-    struct Fallible;
-    impl std::fmt::Display for Fallible {
-        fn fmt(&self, _: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            Err(std::fmt::Error)
-        }
-    }
-    assert!(escape(&mut String::new(), &Fallible).is_err());
-}
-
-#[test]
 fn merges_literal_spans_without_removing_whitespace() {
     let source = "A {# ignored #}B{# ignored #} В {{ value }}!";
     let code = compile(source, |_| unreachable!(), str::to_owned).unwrap();
@@ -82,7 +64,7 @@ fn merges_literal_spans_without_removing_whitespace() {
 fn build_rejects_invalid_output_paths() {
     for output in ["", ".", "..", "dir/file.rs", "/tmp/file.rs", "../file.rs"] {
         assert!(
-            steel_template::build("templates", "page.html", output)
+            build("templates", "page.html", output)
                 .unwrap_err()
                 .contains("filename")
         );
@@ -91,7 +73,7 @@ fn build_rejects_invalid_output_paths() {
 
 #[test]
 fn constants_respect_escaping_before_cache_selection() {
-    let code = steel_template::compile_optimized(
+    let code = compile_optimized(
         "{{ icon() }}{{ icon()|safe }}{{ viewer }}",
         |_| unreachable!(),
         str::to_owned,
@@ -119,7 +101,7 @@ fn malformed_for_else_is_rejected() {
 #[test]
 fn split_layout_preserves_whitespace_and_unicode() {
     let layout = "<head>{% block title %}Я{% endblock %}</head>\n  <body>✔</body>";
-    let (head, body) = steel_template::split_layout(layout, "</head>").unwrap();
+    let (head, body) = split_layout(layout, "</head>").unwrap();
     assert!(head.ends_with("</head>"));
     assert_eq!(body, "\n  <body>✔</body>");
     assert_eq!(format!("{head}{body}"), layout);
@@ -137,17 +119,14 @@ fn split_layout_rejects_ambiguous_or_nested_cuts() {
         "{{ \"</head>\" }}",
         "{% endif %}</head>",
     ] {
-        assert!(
-            steel_template::split_layout(layout, "</head>").is_err(),
-            "{layout}"
-        );
+        assert!(split_layout(layout, "</head>").is_err(), "{layout}");
     }
-    assert!(steel_template::split_layout("a", "").is_err());
+    assert!(split_layout("a", "").is_err());
 }
 
 #[test]
 fn folds_adjacent_constants_without_crossing_control_flow() {
-    let generated = steel_template::compile_optimized(
+    let generated = compile_optimized(
         "A{{ lit }}{# ignored #}B{{ lit|safe }}C{% if on %}D{{ lit }}E{% endif %}F{{ x }}G",
         |_| unreachable!(),
         str::to_owned,
@@ -190,9 +169,7 @@ fn revision_scope_checks() {
     ] {
         assert!(compile(s, |_| unreachable!(), str::to_owned).is_err());
     }
-    assert!(
-        steel_template::split_layout("{% revision %}</head>{% endrevision %}", "</head>").is_err()
-    );
+    assert!(split_layout("{% revision %}</head>{% endrevision %}", "</head>").is_err());
 }
 
 #[test]

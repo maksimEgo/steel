@@ -1,5 +1,5 @@
 use std::{fmt, sync::Arc};
-use steel_template::{CapacityHint, SnapshotCache};
+use steel_template::{CapacityHint, Memo, SnapshotCache};
 
 #[test]
 fn bounded_prediction_learns_only_from_successful_writes() {
@@ -160,4 +160,18 @@ fn wrong_fixed_layout_is_rejected_before_output() {
     let cache = SnapshotCache::new();
     let slots = cache.snapshot(&Arc::new(()), 1);
     let _ = slots.fixed::<2>();
+}
+
+#[test]
+fn typed_values_do_not_hold_revisions_and_remain_valid_after_reloads() {
+    let cache = Memo::new();
+    let first = Arc::new("first");
+    let weak = Arc::downgrade(&first);
+    let old = cache.get(&first, || vec![1, 2]);
+    assert!(Arc::ptr_eq(&old, &cache.get(&first, || panic!())));
+    drop(first);
+    assert!(weak.upgrade().is_none());
+    let next = cache.get(&Arc::new("first"), || vec![3]);
+    assert_eq!(*old, vec![1, 2]);
+    assert_eq!(*next, vec![3]);
 }

@@ -11,12 +11,13 @@ description = "Optional derive macro for Steel Template"
 proc-macro = true
 
 [dependencies]
-steel-template = { version = "0.15", path = ".." }
+steel-template-compiler = { path = "../compiler", version = "0.15" }
 proc-macro2 = "1"
 quote = "1"
 syn = { version = "2", features = ["full"] }
 
 [dev-dependencies]
+steel-template = { path = ".." }
 trybuild = "1"
 
 [lints.rust]

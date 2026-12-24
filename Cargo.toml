@@ -7,11 +7,14 @@ repository = "https://github.com/maksimEgo/steel"
 rust-version = "1.88"
 description = "Build-time HTML compiler for trusted Rust templates"
 
+[dependencies]
+steel-template-compiler = { path = "compiler", version = "0.15" }
+
 [lints.rust]
 unsafe_code = "forbid"
 
 [workspace]
-members = ["demo", "derive", "async"]
+members = ["compiler", "demo", "derive", "async"]
 
 [[bench]]
 name = "render"

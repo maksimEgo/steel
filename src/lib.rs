@@ -1,17 +1,14 @@
-//! Compile trusted, local templates to Rust blocks in build.rs.
+//! Runtime for templates compiled by the derive macro or in build.rs.
 mod buffer;
 mod segments;
 pub use buffer::RenderBuffer;
 pub use segments::{Output, Segment, Segments};
 mod cache;
-mod compiler;
-mod helpers;
 pub use cache::{CapacityHint, FlagCache, Flags, Memo, SnapshotCache};
-#[doc(hidden)]
-pub use compiler::compile_checked;
-pub use compiler::{build, compile, compile_cached, compile_optimized, split_layout};
-pub use helpers::Helpers;
 use std::fmt::{self, Write};
+pub use steel_template_compiler::{
+    Helpers, build, compile, compile_cached, compile_optimized, split_layout,
+};
 
 // The low bit distinguishes & from apostrophe, and bit 1 distinguishes
 // < from >. Independent reductions let LLVM compare all lanes at once.
