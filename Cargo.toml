@@ -1,6 +1,6 @@
 [package]
 name = "steel-template"
-version = "0.16.1"
+version = "0.17.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/maksimEgo/steel"
@@ -8,8 +8,8 @@ rust-version = "1.88"
 description = "Build-time HTML compiler for trusted Rust templates"
 
 [dependencies]
-steel-template-compiler = { path = "compiler", version = "0.16" }
-steel-template-derive = { path = "derive", version = "0.16", optional = true }
+steel-template-compiler = { path = "compiler", version = "0.17" }
+steel-template-derive = { path = "derive", version = "0.17", optional = true }
 
 [features]
 derive = ["dep:steel-template-derive"]
