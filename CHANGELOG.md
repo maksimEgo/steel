@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.16.0] - 2026-12-24
+
+### Added
+
+- The `derive` feature of `steel-template` provides `Template` and `AsyncTemplate`.
+  One dependency is enough: `features = ["derive"]` and `use steel_template::Template`.
+- `steel-template-compiler` contains the template compiler and helper rules. Build
+  scripts can depend on it directly without compiling the runtime.
+
+### Changed
+
+- The derive macro depends on the compiler crate instead of the runtime.
+
+Existing code needs no changes. `steel-template-derive` still works as a direct
+dependency, and `steel_template` re-exports the compiler API. Upgrade all Steel
+crates to the same version together.
+
 ## [0.15.0] - 2026-12-24
 
 ### Changed
@@ -64,6 +81,7 @@ Install the core and derive crates from the same Git tag. See the
 [quick start](https://github.com/maksimEgo/steel/blob/v0.14.0/README.md#quick-start)
 and [async examples](https://github.com/maksimEgo/steel/blob/v0.14.0/async/README.md).
 
+[0.16.0]: https://github.com/maksimEgo/steel/releases/tag/v0.16.0
 [0.15.0]: https://github.com/maksimEgo/steel/releases/tag/v0.15.0
 [0.14.1]: https://github.com/maksimEgo/steel/releases/tag/v0.14.1
 [0.14.0]: https://github.com/maksimEgo/steel/releases/tag/v0.14.0

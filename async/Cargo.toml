@@ -1,6 +1,6 @@
 [package]
 name = "steel-template-async"
-version = "0.15.0"
+version = "0.16.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/maksimEgo/steel"
@@ -12,7 +12,7 @@ default = []
 axum = ["dep:axum"]
 
 [dependencies]
-steel-template = { path = "..", version = "0.15" }
+steel-template = { path = "..", version = "0.16" }
 tokio = { version = "1", features = ["macros", "time", "sync", "rt"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 axum = { version = "0.8", default-features = false, optional = true }
